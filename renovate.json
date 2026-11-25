@@ -40,6 +40,7 @@
     },
     {
       "customType": "regex",
+      "description": "NuGet versioning reads a bare version as a minimum-version range and custom managers get no range strategy, so the link would resolve to the newest release and never update unless exact four-part regex versioning keeps it pinned.",
       "managerFilePatterns": [
         "/^tools/JellySin\\.CodePolicy/README\\.md$/"
       ],
@@ -48,7 +49,7 @@
       ],
       "depNameTemplate": "SonarAnalyzer.CSharp",
       "datasourceTemplate": "nuget",
-      "versioningTemplate": "nuget"
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\.(?<build>\\d+)$"
     },
     {
       "customType": "regex",

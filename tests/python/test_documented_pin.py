@@ -31,9 +31,23 @@ def bot_drift(document, updates):
     managers = [entry for entry in updates["customManagers"] if entry["managerFilePatterns"] == ["/^tools/JellySin\\.CodePolicy/README\\.md$/"]]
     if len(managers) != 1 or managers[0].get("depNameTemplate") != PACKAGE or managers[0].get("datasourceTemplate") != "nuget":
         return ["no single update entry reads the document as this package"]
+    linked = LINKED.findall(document)
     read = [match["currentValue"] for match in re.finditer(managers[0]["matchStrings"][0].replace("(?<", "(?P<"), document)]
-    if read != LINKED.findall(document):
-        return [f"the update entry reads {read}, the document links {LINKED.findall(document)}"]
+    if read != linked:
+        return [f"the update entry reads {read}, the document links {linked}"]
+    versioning = managers[0].get("versioningTemplate")
+    range_drift = ["the update entry needs anchored regex versioning that matches every linked release to keep the link from being treated as a range"]
+    if not isinstance(versioning, str) or not versioning.startswith("regex:"):
+        return range_drift
+    pattern = versioning.removeprefix("regex:")
+    if not pattern.startswith("^") or not pattern.endswith("$"):
+        return range_drift
+    try:
+        exact_version = re.compile(pattern.replace("(?<", "(?P<"))
+    except re.error:
+        return range_drift
+    if not all(exact_version.fullmatch(release) for release in linked):
+        return range_drift
     grouped = [rule for rule in updates["packageRules"] if rule.get("matchPackageNames") == [PACKAGE] and rule.get("groupName")]
     return [] if len(grouped) == 1 else ["no single rule puts both places into one pull request"]
 
@@ -64,12 +78,18 @@ class DocumentedPinTests(unittest.TestCase):
     def test_an_update_entry_that_misses_the_link_or_the_group_is_drift(self):
         document = "- [Pinned analyzer release](https://github.com/SonarSource/sonar-dotnet/releases/tag/10.35.0.4138)"
         entry = {"managerFilePatterns": ["/^tools/JellySin\\.CodePolicy/README\\.md$/"], "depNameTemplate": PACKAGE, "datasourceTemplate": "nuget",
-                 "matchStrings": ["sonar-dotnet/releases/tag/(?<currentValue>[0-9.]+)"]}
+                 "matchStrings": ["sonar-dotnet/releases/tag/(?<currentValue>[0-9.]+)"],
+                 "versioningTemplate": r"regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\.(?<build>\d+)$"}
         rule = {"matchPackageNames": [PACKAGE], "groupName": PACKAGE}
         refused = {
             "no entry": {"customManagers": [], "packageRules": [rule]},
             "another package": {"customManagers": [entry | {"depNameTemplate": "Other"}], "packageRules": [rule]},
             "a pattern that reads nothing": {"customManagers": [entry | {"matchStrings": ["releases/v(?<currentValue>[0-9.]+)"]}], "packageRules": [rule]},
+            "nuget versioning": {"customManagers": [entry | {"versioningTemplate": "nuget"}], "packageRules": [rule]},
+            "no versioning": {"customManagers": [{key: value for key, value in entry.items() if key != "versioningTemplate"}], "packageRules": [rule]},
+            "unanchored pattern": {"customManagers": [entry | {"versioningTemplate": entry["versioningTemplate"].replace("^", "")}], "packageRules": [rule]},
+            "pattern that does not read the release": {"customManagers": [entry | {"versioningTemplate": r"regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$"}], "packageRules": [rule]},
+            "invalid pattern": {"customManagers": [entry | {"versioningTemplate": r"regex:^(?<major>\d+$"}], "packageRules": [rule]},
             "no group": {"customManagers": [entry], "packageRules": []},
         }
         for label, updates in refused.items():
