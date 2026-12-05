@@ -16,7 +16,7 @@ DOTNET_IMAGE="mcr.microsoft.com/dotnet/sdk:11.0.100@sha256:df45bb838cf806ad4436a
 # of TargetFramework in Directory.Build.props, so the dotnet container adds this image's shared frameworks.
 # The update bot keeps it on that major.
 DOTNET_RUNTIME_IMAGE="mcr.microsoft.com/dotnet/aspnet:10.0.15@sha256:446dbac5f41166b69462c29c109999b5bfc893993c4fe112cfe4a25e953272c5"
-NODE_IMAGE="node:26.14.0@sha256:6d0ae40489ede3f88e546051a5cfb39e4f84390909f8966590da1956b37ad65c"
+NODE_IMAGE="node:26.14.0@sha256:7cac8c49096be811e6fd4b965ace0998580f863837b09ad882cc236c461ac48a"
 CPUS=4
 MEMORY=4g
 
