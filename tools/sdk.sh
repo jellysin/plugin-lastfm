@@ -11,11 +11,11 @@
 set -eu
 
 # The update bot keeps these with global.json and .node-version; tests/python/test_sdk_pin.py refuses drift.
-DOTNET_IMAGE="mcr.microsoft.com/dotnet/sdk:11.0.100@sha256:df45bb838cf806ad4436aac1bf2246187824dd6b87c7c6d08b35238a33a57112"
+DOTNET_IMAGE="mcr.microsoft.com/dotnet/sdk:11.0.101@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d"
 # The SDK image carries only its own runtime. The plugin, its tests and the code policy run on the .NET release
 # of TargetFramework in Directory.Build.props, so the dotnet container adds this image's shared frameworks.
 # The update bot keeps it on that major.
-DOTNET_RUNTIME_IMAGE="mcr.microsoft.com/dotnet/aspnet:10.0.15@sha256:446dbac5f41166b69462c29c109999b5bfc893993c4fe112cfe4a25e953272c5"
+DOTNET_RUNTIME_IMAGE="mcr.microsoft.com/dotnet/aspnet:10.0.16@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7"
 NODE_IMAGE="node:26.14.0@sha256:6d0ae40489ede3f88e546051a5cfb39e4f84390909f8966590da1956b37ad65c"
 CPUS=4
 MEMORY=4g
