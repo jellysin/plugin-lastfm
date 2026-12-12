@@ -40,9 +40,9 @@ class Exemption(NamedTuple):
 
 EXCEPTIONS = {
     (".config/lefthook/scripts/common.py", AUDIT_RULE): Exemption(
-        "2026-12-05",
+        "2026-12-22",
         "C",
-        "2026-11-25",
+        "2026-12-12",
         "Praetor renders this digest-pinned hook runner; it starts argv lists without a shell (praetor#1854)",
         lines=(281, 334),
     ),
