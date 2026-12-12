@@ -210,8 +210,12 @@
         "github.com/cordanaLLM/praetor",
         "github.com/cordanaLLM/praetor/**",
         "github.com/cordanaLLM/praetor/cmd/standardsctl",
+        "github.com/tekmora/praetor",
+        "github.com/tekmora/praetor/**",
         "cordanaLLM/praetor",
-        "cordanaLLM/praetor/**"
+        "cordanaLLM/praetor/**",
+        "tekmora/praetor",
+        "tekmora/praetor/**"
       ],
       "enabled": false
     }
