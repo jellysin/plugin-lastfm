@@ -1,5 +1,6 @@
 """The Semgrep gate reads one pinned release, scans only source suffixes and knows which planted lines to expect."""
 
+import ast
 import contextlib
 from datetime import date, timedelta
 import io
@@ -27,13 +28,46 @@ from tools.semgrep_gate import (
 EXPECTED_AUDIT_RULES = (
     "r/python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit",
 )
-# The day after the committed common.py exception expires, so a renewal does not need a test edit.
-AFTER_COMMITTED_EXPIRY = date.fromisoformat(
-    EXCEPTIONS[(".config/lefthook/scripts/common.py", AUDIT_RULE)].expires
-) + timedelta(days=1)
+COMMON = ".config/lefthook/scripts/common.py"
+# The committed common.py exception: its expiry and lines come from tools/semgrep_gate.py, so a renewal or a
+# re-adoption that moves the excepted calls does not need a test edit.
+COMMON_EXEMPTION = EXCEPTIONS[(COMMON, AUDIT_RULE)]
+FIRST_LINE = COMMON_EXEMPTION.lines[0]
+SECOND_LINE = COMMON_EXEMPTION.lines[-1]
+# A common.py line the exception does not name.
+UNEXCEPTED_LINE = max(COMMON_EXEMPTION.lines) + 1
+AFTER_COMMITTED_EXPIRY = date.fromisoformat(COMMON_EXEMPTION.expires) + timedelta(days=1)
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 SEMGREP_SELF_TEST = "          python3 tools/semgrep_gate.py --self-test"
 RUFF_SELF_TEST = "          python3 tools/ruff_gate.py --self-test"
+
+
+def subprocess_popen_lines(source: str) -> list[int]:
+    """Return the starting lines of subprocess.Popen calls in Python source."""
+    tree = ast.parse(source)
+    module_names = set()
+    popen_names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            module_names.update(alias.asname or alias.name for alias in node.names if alias.name == "subprocess")
+        elif isinstance(node, ast.ImportFrom) and node.module == "subprocess" and node.level == 0:
+            popen_names.update(alias.asname or alias.name for alias in node.names if alias.name == "Popen")
+
+    lines = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        function = node.func
+        if isinstance(function, ast.Name) and function.id in popen_names:
+            lines.append(node.lineno)
+        elif (
+            isinstance(function, ast.Attribute)
+            and function.attr == "Popen"
+            and isinstance(function.value, ast.Name)
+            and function.value.id in module_names
+        ):
+            lines.append(node.lineno)
+    return lines
 
 
 def scanners_python_problems(workflow: str) -> list[str]:
@@ -222,6 +256,39 @@ class PlantedTests(unittest.TestCase):
 
 
 class ExceptionTests(unittest.TestCase):
+    def test_finds_subprocess_popen(self):
+        """A qualified Popen call is reported."""
+        self.assertEqual(subprocess_popen_lines("import subprocess\nsubprocess.Popen([])\n"), [2])
+
+    def test_finds_aliased_subprocess_popen(self):
+        """A Popen call through a module alias is reported."""
+        self.assertEqual(subprocess_popen_lines("import subprocess as sp\nsp.Popen([])\n"), [2])
+
+    def test_finds_imported_popen(self):
+        """A directly imported Popen call is reported."""
+        self.assertEqual(subprocess_popen_lines("from subprocess import Popen\nPopen([])\n"), [2])
+
+    def test_finds_aliased_imported_popen(self):
+        """A call through a directly imported Popen alias is reported."""
+        self.assertEqual(subprocess_popen_lines("from subprocess import Popen as P\nP([])\n"), [2])
+
+    def test_reports_multiline_call_start(self):
+        """A multiline call is reported at its starting line."""
+        self.assertEqual(subprocess_popen_lines("import subprocess\nsubprocess.Popen(\n    []\n)\n"), [2])
+
+    def test_preserves_multiple_calls_on_one_line(self):
+        """Each call on a shared line is reported."""
+        source = "import subprocess\nsubprocess.Popen([]); subprocess.Popen([])\n"
+        self.assertEqual(subprocess_popen_lines(source), [2, 2])
+
+    def test_ignores_other_popen_attribute(self):
+        """A Popen attribute from another module is ignored."""
+        self.assertEqual(subprocess_popen_lines("import other\nother.Popen([])\n"), [])
+
+    def test_ignores_os_popen(self):
+        """An os.popen call is ignored."""
+        self.assertEqual(subprocess_popen_lines("import os\nos.popen('command')\n"), [])
+
     def test_accepts_before_expiry(self):
         """An exception is accepted before its expiry date."""
         exceptions = {("a.py", AUDIT_RULE): Exemption("2026-11-20", "C", "2026-11-10", "reason", (1,))}
@@ -268,17 +335,24 @@ class ExceptionTests(unittest.TestCase):
         """The committed EXCEPTIONS give no problem on 2026-11-10."""
         self.assertEqual(exception_problems(EXCEPTIONS, date(2026, 11, 10)), [])
 
+    def test_common_exemption_lines_start_the_excepted_calls(self):
+        """The excepted lines equal the subprocess.Popen call lines of common.py."""
+        source = (ROOT / COMMON).read_text(encoding="utf-8")
+        configured_lines = sorted(COMMON_EXEMPTION.lines)
+        call_lines = sorted(subprocess_popen_lines(source))
+        self.assertEqual(configured_lines, call_lines, f"{COMMON}: configured lines {configured_lines}, parsed call lines {call_lines}")
+
     def test_excepted_matches_relative_and_absolute_paths(self):
         """excepted is true for relative path and absolute path under ROOT."""
         rel_finding = {
             "path": ".config/lefthook/scripts/common.py",
             "check_id": AUDIT_RULE,
-            "start": {"line": 281},
+            "start": {"line": FIRST_LINE},
         }
         abs_finding = {
             "path": str(ROOT / ".config/lefthook/scripts/common.py"),
             "check_id": AUDIT_RULE,
-            "start": {"line": 334},
+            "start": {"line": SECOND_LINE},
         }
         self.assertTrue(excepted(rel_finding, EXCEPTIONS))
         self.assertTrue(excepted(abs_finding, EXCEPTIONS))
@@ -288,12 +362,12 @@ class ExceptionTests(unittest.TestCase):
         other_rule = {
             "path": ".config/lefthook/scripts/common.py",
             "check_id": "other.rule",
-            "start": {"line": 281},
+            "start": {"line": FIRST_LINE},
         }
         other_file = {
             "path": "tools/semgrep_gate.py",
             "check_id": AUDIT_RULE,
-            "start": {"line": 281},
+            "start": {"line": FIRST_LINE},
         }
         self.assertFalse(excepted(other_rule, EXCEPTIONS))
         self.assertFalse(excepted(other_file, EXCEPTIONS))
@@ -366,7 +440,7 @@ class MainTests(unittest.TestCase):
         excepted_finding = {
             "path": ".config/lefthook/scripts/common.py",
             "check_id": AUDIT_RULE,
-            "start": {"line": 281},
+            "start": {"line": FIRST_LINE},
             "extra": {"message": "dangerous subprocess call"},
         }
         active_finding = {
@@ -393,17 +467,17 @@ class MainTests(unittest.TestCase):
         self.assertIn(".config/lefthook/scripts/common.py", stderr)
 
     def test_main_drops_excepted_line_and_reports_unexcepted_line(self):
-        """main drops the common.py finding at line 281 but reports a common.py finding at line 300."""
+        """main drops a common.py finding on an excepted line and reports one on a line the exception omits."""
         excepted_finding = {
             "path": ".config/lefthook/scripts/common.py",
             "check_id": AUDIT_RULE,
-            "start": {"line": 281},
+            "start": {"line": FIRST_LINE},
             "extra": {"message": "dangerous subprocess call"},
         }
         active_finding = {
             "path": ".config/lefthook/scripts/common.py",
             "check_id": AUDIT_RULE,
-            "start": {"line": 300},
+            "start": {"line": UNEXCEPTED_LINE},
             "extra": {"message": "dangerous subprocess call"},
         }
         status, _, output = self.main_with(
@@ -413,8 +487,8 @@ class MainTests(unittest.TestCase):
             targets=[".config/lefthook/scripts/common.py"],
         )
         self.assertEqual(status, 1)
-        self.assertNotIn(":281:", output)
-        self.assertIn(".config/lefthook/scripts/common.py:300:", output)
+        self.assertNotIn(f":{FIRST_LINE}:", output)
+        self.assertIn(f"{COMMON}:{UNEXCEPTED_LINE}:", output)
 
     def test_self_test_arguments_include_local_and_audit_rules_without_packs(self):
         """self_test invokes semgrep with local rules and audit rule but without registry packs."""
