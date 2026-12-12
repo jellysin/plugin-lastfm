@@ -377,7 +377,7 @@ class ExceptionTests(unittest.TestCase):
         finding = {
             "path": ".config/lefthook/scripts/common.py",
             "check_id": AUDIT_RULE,
-            "start": {"line": 282},
+            "start": {"line": UNEXCEPTED_LINE},
         }
         self.assertFalse(excepted(finding, EXCEPTIONS))
 
