@@ -86,12 +86,14 @@ class FloorTests(unittest.TestCase):
                 (found,) = mismatches(planted(root, pattern=pattern))
                 self.assertTrue(found.startswith("renovate.json: the floor server image rule"), found)
 
-    def assert_refused_floor_rules(self, *patterns):
+    def assert_refused_floor_rules(self, *patterns, line="12.4"):
+        release = f"{line}.0"
         for pattern in patterns:
             with self.subTest(pattern=pattern), tempfile.TemporaryDirectory() as root:
+                tree = planted(root, compiled=release, plugin=release, target=f"{release}.0", image=line, pattern=pattern)
                 self.assertEqual(
-                    [f"renovate.json: the floor server image rule {pattern[1:-1]} does not hold updates to 12.4"],
-                    mismatches(planted(root, pattern=pattern)),
+                    [f"renovate.json: the floor server image rule {pattern[1:-1]} does not hold updates to {line}"],
+                    mismatches(tree),
                 )
 
     def test_update_rule_also_admitting_12_7_is_refused(self):
@@ -99,6 +101,22 @@ class FloorTests(unittest.TestCase):
 
     def test_update_rule_admitting_12_40_is_refused(self):
         self.assert_refused_floor_rules("/^12\\.40?(?:\\.|$)/", "/^12\\.4/")
+
+    def test_high_floor_minor_checks_adjacent_minors(self):
+        self.assert_refused_floor_rules("/^12\\.3[01](?:\\.|$)/", line="12.30")
+        self.assertEqual(
+            [],
+            mismatches(
+                planted(
+                    self.root,
+                    compiled="12.30.0",
+                    plugin="12.30.0",
+                    target="12.30.0.0",
+                    image="12.30",
+                    pattern="/^12\\.30(?:\\.|$)/",
+                )
+            ),
+        )
 
     def test_current_floor_update_rule_passes(self):
         self.assertEqual([], server_mismatches(ROOT))

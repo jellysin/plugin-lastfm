@@ -104,14 +104,14 @@ def server_mismatches(root):
         raise FloorError(f"{SERVERS} names no pinned floor server image")
     wrong = [] if image.group(1) in (line, expected) else [f"{SERVERS}: floor server image {image.group(1)}, the floor is {expected}"]
     allowed = update_rule(root)
-    major_number = int(major)
+    major_number, minor_number = int(major), int(minor)
     candidates = (
         expected,
         line,
         *(
             candidate
             for candidate_major in range(major_number - 1, major_number + 2)
-            for candidate_minor in range(MINOR_CANDIDATES)
+            for candidate_minor in range(minor_number + MINOR_CANDIDATES + 1)
             for candidate in (
                 f"{candidate_major}.{candidate_minor}",
                 f"{candidate_major}.{candidate_minor}.0",
