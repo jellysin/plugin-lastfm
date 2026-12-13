@@ -12,8 +12,8 @@ PACKAGE = "SonarAnalyzer.CSharp"
 REQUIRED_VERSION_GROUPS = {"major", "minor", "patch", "build"}
 UPDATE_TYPES = ("major", "minor", "patch")
 PLACES = (
-    {"manager": "nuget", "file": "tools/JellySin.CodePolicy/JellySin.CodePolicy.csproj", "datasource": "nuget", "package": PACKAGE},
-    {"manager": "custom.regex", "file": "tools/JellySin.CodePolicy/README.md", "datasource": "nuget", "package": PACKAGE},
+    {"manager": "nuget", "file": "tools/JellySin.CodePolicy/JellySin.CodePolicy.csproj", "datasource": "nuget", "package": PACKAGE, "dep_type": "nuget"},
+    {"manager": "custom.regex", "file": "tools/JellySin.CodePolicy/README.md", "datasource": "nuget", "package": PACKAGE, "dep_type": None},
 )
 CANDIDATES = tuple(place | {"update_type": update_type} for update_type in UPDATE_TYPES for place in PLACES)
 MATCH_KEYS = {
@@ -22,8 +22,8 @@ MATCH_KEYS = {
     "matchManagers": "manager",
     "matchFileNames": "file",
     "matchDatasources": "datasource",
+    "matchDepTypes": "dep_type",
 }
-MODELLED_MATCH_KEYS = frozenset(MATCH_KEYS) | {"matchDepTypes"}
 PINNED = re.compile(r'<PackageReference Include="SonarAnalyzer\.CSharp" Version="(\d+(?:\.\d+){3})"')
 LINKED = re.compile(r"https://github\.com/SonarSource/sonar-dotnet/releases/tag/([^)\s]+)")
 MENTION = re.compile(r"sonar-dotnet/releases")
@@ -68,7 +68,7 @@ def _matches_pattern(pattern, value):
 
 def _matches_values(patterns, value):
     """Return whether a Renovate matcher list matches value."""
-    if not patterns:
+    if not patterns or value is None:
         return False
     positives = [entry for entry in patterns if not entry.startswith("!")]
     negatives = [entry[1:] for entry in patterns if entry.startswith("!")]
@@ -79,8 +79,6 @@ def _matches_values(patterns, value):
 
 def _rule_applies(rule, candidate):
     """Return whether every modelled matcher present on rule matches candidate."""
-    if "matchDepTypes" in rule:
-        return False
     return all(_matches_values(rule[key], candidate[field]) for key, field in MATCH_KEYS.items() if key in rule)
 
 
@@ -97,7 +95,7 @@ def _group_drift(rules):
     """Return why packageRules fails to assign one non-empty groupName across all six update combinations."""
     unmodelled = sorted({
         key for rule in rules for key in rule
-        if key.startswith(("match", "exclude")) and key not in MODELLED_MATCH_KEYS
+        if key.startswith(("match", "exclude")) and key not in MATCH_KEYS
     })
     if unmodelled:
         return [f"packageRules uses unmodelled matcher(s): {', '.join(unmodelled)}"]
@@ -178,6 +176,8 @@ class DocumentedPinTests(unittest.TestCase):
             "major-only analyzer group rule": {"customManagers": [entry], "packageRules": [rule | {"matchUpdateTypes": ["major"]}]},
             "later minor/patch ungroup rule": {"customManagers": [entry], "packageRules": [rule, {"matchUpdateTypes": ["minor", "patch"], "groupName": None}]},
             "analyzer group rule scoped to matchManagers nuget only": {"customManagers": [entry], "packageRules": [rule | {"matchManagers": ["nuget"]}]},
+            "analyzer group rule scoped to matchDepTypes nuget only": {"customManagers": [entry], "packageRules": [rule | {"matchDepTypes": ["nuget"]}]},
+            "analyzer group rule scoped to negated matchDepTypes": {"customManagers": [entry], "packageRules": [rule | {"matchDepTypes": ["!floor"]}]},
             "different group for the document": {"customManagers": [entry], "packageRules": [rule, rule | {"matchFileNames": ["tools/JellySin.CodePolicy/README.md"], "groupName": "Other"}]},
             "later unscoped groupName null rule": {"customManagers": [entry], "packageRules": [rule, {"groupName": None}]},
             "unmodelled match key": {"customManagers": [entry], "packageRules": [rule, {"matchCurrentVersion": "<11.0.0", "groupName": None}]},
@@ -189,11 +189,15 @@ class DocumentedPinTests(unittest.TestCase):
             self.assertEqual(1, len(bot_drift("The analyzer is pinned.", {"customManagers": [entry], "packageRules": [rule]})))
         with self.subTest("unmodelled match key names key"):
             self.assertTrue(any("matchCurrentVersion" in problem for problem in bot_drift(document, refused["unmodelled match key"])))
+        with self.subTest("matchDepTypes nuget leaves document ungrouped"):
+            self.assertTrue(any("README.md" in problem for problem in bot_drift(document, refused["analyzer group rule scoped to matchDepTypes nuget only"])))
         accepted = (
             {"customManagers": [entry], "packageRules": [rule]},
             {"customManagers": [entry], "packageRules": [{"matchPackageNames": [r"/^SonarAnalyzer\.CSharp$/"], "groupName": PACKAGE}]},
             {"customManagers": [entry], "packageRules": [major_ungroup, rule, major_ungroup | {"matchPackageNames": ["Other"]}]},
             {"customManagers": [entry], "packageRules": [major_ungroup, rule, major_ungroup | {"matchManagers": ["github-actions"]}]},
+            {"customManagers": [entry], "packageRules": [rule | {"matchDepTypes": ["nuget"]}, rule | {"matchManagers": ["custom.regex"]}]},
+            {"customManagers": [entry], "packageRules": [rule, {"matchDepTypes": ["floor"], "groupName": None}]},
             UPDATES,
         )
         for index, updates in enumerate(accepted):
