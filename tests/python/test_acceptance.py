@@ -389,6 +389,22 @@ class AcceptanceTests(unittest.TestCase):
         self.assertTrue(any("step 3" in err for err in errors))
         mock_conn.close.assert_called_once()
 
+    def test_check_links_non_dict_step_refused(self):
+        """Ensure --check-links reports a row problem when a step entry is not an object."""
+        text = self.make_valid_fixture().replace(
+            "| O4 | Criterion for O4 | | Gap explanation |", f"| O4 | Criterion for O4 | [CI run]({self.RUN}) | |"
+        )
+        payload = {"run_id": 1, "conclusion": "success", "steps": ["not-an-object"]}
+        mock_resp = MagicMock()
+        mock_resp.status = 200
+        mock_resp.reason = "OK"
+        mock_resp.read.return_value = json.dumps(payload).encode("utf-8")
+        mock_conn = self._mock_connection(mock_resp)
+        with patch("http.client.HTTPSConnection", return_value=mock_conn):
+            errors = check(text, self.root, check_links=True)
+        self.assertEqual([f"Row O4: link '{self.RUN}' step entry is not an object"], errors)
+        mock_conn.close.assert_called_once()
+
     def test_check_links_non_200_refused(self):
         """Ensure --check-links reports HTTP error on 404 status."""
         text = self.make_valid_fixture().replace(

@@ -212,9 +212,31 @@ def seed(host: DockerHost, configured: bool) -> dict[str, Any]:
 def read_results(path: Path, status: int) -> list[dict[str, Any]]:
     """What the browser half wrote; nothing when it ended on an error of its own, which is a failure and not a crash of this half."""
     if status in (0, 1) and path.is_file():
-        return json.loads(path.read_text(encoding="utf-8"))
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(loaded, list) and all(isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in loaded):
+            return loaded
+        print("FAIL: the browser half wrote a malformed result.", flush=True)
+        return []
     print(f"FAIL: the browser half ended with status {status} and left no result.", flush=True)
     return []
+
+
+def proxy_writes(seen: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Filter recorded proxy requests to plugin writes and format their console lines."""
+    require(isinstance(seen, list), "Recorded proxy requests must be a list.")
+    writes: list[dict[str, Any]] = []
+    lines: list[str] = []
+    for entry in seen:
+        if not isinstance(entry, dict):
+            raise SmokeFailure("Recorded proxy request entry must be a JSON object.")
+        path = entry.get("path")
+        method = entry.get("method")
+        if not isinstance(path, str) or not isinstance(method, str) or "status" not in entry:
+            raise SmokeFailure("Recorded proxy request entry is missing method, path or status.")
+        if path.startswith(PREFIX) and method != "GET":
+            writes.append(entry)
+            lines.append(f"through the proxy: {method} {path} -> {entry['status']}")
+    return writes, lines
 
 
 def run(host: DockerHost, configured: bool, report: Path, only: str) -> int:
@@ -239,10 +261,10 @@ def run(host: DockerHost, configured: bool, report: Path, only: str) -> int:
             )
     results = read_results(report / "result.json", browser.returncode)
     logged = bool(results) and check_log(host, accounts, [result["name"] for result in results], report)
-    writes = [entry for entry in seen if entry["path"].startswith(PREFIX) and entry["method"] != "GET"]
+    writes, write_lines = proxy_writes(seen)
     (report / "requests-through-proxy.json").write_text(json.dumps(writes, indent=1) + "\n", encoding="utf-8")
-    for entry in writes:
-        print(f"through the proxy: {entry['method']} {entry['path']} -> {entry['status']}", flush=True)
+    for line in write_lines:
+        print(line, flush=True)
     return browser.returncode if browser.returncode or logged else 1
 
 

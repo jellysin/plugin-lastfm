@@ -311,12 +311,32 @@ def check_plugin(client: Client) -> None:
 
 def check_scheduled_tasks(tasks: list[dict[str, Any]]) -> None:
     """The plugin's background work runs as exactly these Jellyfin tasks: at startup, then at these default intervals."""
+    require(isinstance(tasks, list), "Jellyfin did not list scheduled tasks as a JSON array.")
     minute = 600_000_000
     expected = {"LastfmFavouriteSync": 5 * minute, "LastfmPlaylistRefresh": 5 * minute, "LastfmScrobbleDelivery": minute}
-    own = [task for task in tasks if task.get("category") == "Last.fm"]
-    require(sorted(task["key"] for task in own) == sorted(expected), "Jellyfin does not list exactly the plugin's three scheduled tasks.")
+    own: list[dict[str, Any]] = []
+    for entry in tasks:
+        if not isinstance(entry, dict):
+            raise SmokeFailure("Jellyfin listed a scheduled task that is not a JSON object.")
+        if entry.get("category") == "Last.fm":
+            own.append(entry)
+    require(
+        all(isinstance(task.get("key"), str) for task in own)
+        and sorted(task["key"] for task in own) == sorted(expected),
+        "Jellyfin does not list exactly the plugin's three scheduled tasks.",
+    )
     for task in own:
-        triggers = [(trigger.get("type"), trigger.get("intervalticks") or None) for trigger in task.get("triggers") or []]
+        if not isinstance(task, dict):
+            raise SmokeFailure("Jellyfin listed a scheduled task that is not a JSON object.")
+        raw_triggers = task.get("triggers")
+        if raw_triggers is None:
+            raw_triggers = []
+        require(isinstance(raw_triggers, list), "A plugin scheduled task does not list its triggers as an array.")
+        triggers = []
+        for trigger in raw_triggers:
+            if not isinstance(trigger, dict):
+                raise SmokeFailure("A plugin scheduled task listed a trigger that is not a JSON object.")
+            triggers.append((trigger.get("type"), trigger.get("intervalticks") or None))
         require(triggers == [("StartupTrigger", None), ("IntervalTrigger", expected[task["key"]])],
                 "A plugin scheduled task lacks its startup run or its default interval.")
 
@@ -345,10 +365,19 @@ PROVIDED_FETCHERS = {"MusicAlbum": ["Last.fm"], "MusicArtist": ["Last.fm"]}
 
 
 def check_library_options(options: dict[str, Any]) -> None:
-    kinds = {item.get("type") for item in options.get("typeoptions", [])}
+    require(isinstance(options, dict), "Jellyfin did not return library options as a JSON object.")
+    type_options = options.get("typeoptions", [])
+    require(isinstance(type_options, list), "Jellyfin did not list library type options as a JSON array.")
+    kinds = set()
+    for item in type_options:
+        if not isinstance(item, dict):
+            raise SmokeFailure("Jellyfin listed a library type option that is not a JSON object.")
+        kinds.add(item.get("type"))
     require({"Audio", "MusicAlbum", "MusicArtist"} <= kinds, "Jellyfin did not list the options of a music library.")
     found = own_entries({key: value for key, value in options.items() if key != "typeoptions"})
-    for item in options.get("typeoptions", []):
+    for item in type_options:
+        if not isinstance(item, dict):
+            raise SmokeFailure("Jellyfin listed a library type option that is not a JSON object.")
         kind = item.get("type")
         fetchers = own_entries(item.get("metadatafetchers", []))
         require(fetchers == PROVIDED_FETCHERS.get(kind, []),

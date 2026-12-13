@@ -2,12 +2,15 @@
 EUPL-1.2 only although it names an MIT origin, fails the licence coverage check."""
 
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-import console
-from tools.licence_coverage import CoverageError, main, mit_unlabelled, pattern, undeclared
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import console  # noqa: E402
+from tools.licence_coverage import CoverageError, main, mit_unlabelled, pattern, undeclared  # noqa: E402
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 REUSE_TOML = """version = 1
@@ -106,6 +109,12 @@ class PlantedTests(PlantedRepository):
         code, _, errors = run(["--root", str(self.root)])
         self.assertEqual(code, 2)
         self.assertIn("cannot read", errors)
+
+    def test_non_table_annotation_entry_fails_closed(self):
+        self.write("REUSE.toml", 'version = 1\nannotations = ["not-a-table"]\n')
+        code, _, errors = run(["--root", str(self.root)])
+        self.assertEqual(code, 2)
+        self.assertIn("annotation entry must be a table", errors)
 
     def test_missing_repository_fails_closed(self):
         with self.assertRaises(CoverageError):

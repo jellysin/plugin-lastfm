@@ -513,6 +513,12 @@ class LibraryOptionsTests(unittest.TestCase):
             with self.subTest(options=len(options.get("typeoptions", []))), self.assertRaisesRegex(SmokeFailure, "did not list the options of a music library"):
                 smoke.check_library_options(options)
 
+    def test_refuses_a_non_object_type_option(self):
+        options = library_options()
+        options["typeoptions"].append("not-an-object")
+        with self.assertRaisesRegex(SmokeFailure, "library type option that is not a JSON object"):
+            smoke.check_library_options(options)
+
 
 def scheduled_tasks(minutes=(("LastfmFavouriteSync", 5), ("LastfmPlaylistRefresh", 5), ("LastfmScrobbleDelivery", 1))):
     """The tasks Jellyfin lists, in the letter case the smoke client reads: one of the server's own beside the plugin's."""
@@ -546,6 +552,14 @@ class ScheduledTaskTests(unittest.TestCase):
         tasks = scheduled_tasks()
         tasks[2]["triggers"] = tasks[2]["triggers"][1:]
         with self.assertRaisesRegex(SmokeFailure, "lacks its startup run"):
+            smoke.check_scheduled_tasks(tasks)
+
+    def test_refuses_a_non_object_task_or_trigger(self):
+        with self.assertRaisesRegex(SmokeFailure, "scheduled task that is not a JSON object"):
+            smoke.check_scheduled_tasks([*scheduled_tasks(), "not-an-object"])
+        tasks = scheduled_tasks()
+        tasks[1]["triggers"] = ["not-an-object"]
+        with self.assertRaisesRegex(SmokeFailure, "trigger that is not a JSON object"):
             smoke.check_scheduled_tasks(tasks)
 
 
