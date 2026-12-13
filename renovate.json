@@ -106,17 +106,17 @@
       "groupName": "GitHub Actions"
     },
     {
-      "description": "The code policy README links the analyzer release its project file pins; one pull request moves both. The Python tests compare the two.",
-      "matchPackageNames": [
-        "SonarAnalyzer.CSharp"
-      ],
-      "groupName": "SonarAnalyzer.CSharp"
-    },
-    {
       "matchUpdateTypes": [
         "major"
       ],
       "groupName": null
+    },
+    {
+      "description": "The code policy README links the analyzer release its project file pins; one pull request moves both. The Python tests compare the two. Keep this rule after the major-update rule so major analyzer updates stay grouped.",
+      "matchPackageNames": [
+        "SonarAnalyzer.CSharp"
+      ],
+      "groupName": "SonarAnalyzer.CSharp"
     },
     {
       "matchPackageNames": [
