@@ -86,6 +86,24 @@ class FloorTests(unittest.TestCase):
                 (found,) = mismatches(planted(root, pattern=pattern))
                 self.assertTrue(found.startswith("renovate.json: the floor server image rule"), found)
 
+    def assert_refused_floor_rules(self, *patterns):
+        for pattern in patterns:
+            with self.subTest(pattern=pattern), tempfile.TemporaryDirectory() as root:
+                self.assertEqual(
+                    [f"renovate.json: the floor server image rule {pattern[1:-1]} does not hold updates to 12.4"],
+                    mismatches(planted(root, pattern=pattern)),
+                )
+
+    def test_update_rule_also_admitting_12_7_is_refused(self):
+        self.assert_refused_floor_rules("/^12\\.4(?:\\.|$)|^12\\.7/", "/^12\\.(?:4|7)(?:\\.|$)/")
+
+    def test_update_rule_admitting_12_40_is_refused(self):
+        self.assert_refused_floor_rules("/^12\\.40?(?:\\.|$)/", "/^12\\.4/")
+
+    def test_current_floor_update_rule_passes(self):
+        self.assertEqual([], server_mismatches(ROOT))
+        self.assertEqual([], mismatches(planted(self.root, pattern=PATTERN)))
+
     def test_refuses_a_tree_it_cannot_compare(self):
         refused = {
             "no Jellyfin reference beside the plugin's": {"package": "MediaBrowser.Controller"},

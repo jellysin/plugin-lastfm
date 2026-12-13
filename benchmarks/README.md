@@ -17,9 +17,10 @@ CI first runs the harness with `--self-test`, which requires each budget to refu
 planted result just above it and to accept one at the budget.
 
 Measured on 2026-10-11 for `5489d0a` (before the ABI floor moved to Jellyfin 12.4.0,
-ending support for 12.0 to 12.3 servers). The harness runs in one process against the
-Jellyfin 12.4.0 interfaces the plugin is compiled with; no server takes part, so
-these numbers do not depend on the server release.
+ending support for 12.0 to 12.3 servers). The recorded run used the Jellyfin 12.0.0
+interfaces of that commit in one process; the harness now compiles against Jellyfin
+12.4.0, and the numbers have not been re-measured. No server takes part, so these
+numbers do not depend on the server release.
 
 | Run | Producers | Median | p95 | p99 | Mean allocation |
 | --- | ---: | ---: | ---: | ---: | ---: |

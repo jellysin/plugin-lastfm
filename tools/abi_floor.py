@@ -22,6 +22,7 @@ FLOOR_IMAGE = re.compile(r'"floor":\s*"jellyfin/jellyfin:(\d+\.\d+(?:\.\d+)?)@sh
 SKIPPED = {"bin", "obj", "build", "dist", "node_modules"}
 MAX_PROJECTS = 64
 MAX_FILE_BYTES = 1024 * 1024
+MINOR_CANDIDATES = 30
 
 
 class FloorError(ValueError):
@@ -103,14 +104,23 @@ def server_mismatches(root):
         raise FloorError(f"{SERVERS} names no pinned floor server image")
     wrong = [] if image.group(1) in (line, expected) else [f"{SERVERS}: floor server image {image.group(1)}, the floor is {expected}"]
     allowed = update_rule(root)
-    other = (
-        f"{major}.{int(minor) + 1}",
-        f"{major}.{minor}0",
-        f"{int(major) + 1}.0",
-        f"{int(major) + 1}.{minor}",
-        *((f"{major}.{int(minor) - 1}",) if int(minor) > 0 else ()),
+    major_number = int(major)
+    candidates = (
+        expected,
+        line,
+        *(
+            candidate
+            for candidate_major in range(major_number - 1, major_number + 2)
+            for candidate_minor in range(MINOR_CANDIDATES)
+            for candidate in (
+                f"{candidate_major}.{candidate_minor}",
+                f"{candidate_major}.{candidate_minor}.0",
+                f"{candidate_major}.{candidate_minor}.7",
+                f"{candidate_major}.{candidate_minor}0",
+            )
+        ),
     )
-    if not allowed.search(line) or not allowed.search(expected) or any(allowed.search(version) for version in other):
+    if any(bool(allowed.search(candidate)) != (candidate == line or candidate.startswith(f"{line}.")) for candidate in candidates):
         wrong.append(f"{UPDATES}: the floor server image rule {allowed.pattern} does not hold updates to {line}")
     return wrong
 
