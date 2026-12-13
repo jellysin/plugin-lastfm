@@ -103,8 +103,14 @@ def server_mismatches(root):
         raise FloorError(f"{SERVERS} names no pinned floor server image")
     wrong = [] if image.group(1) in (line, expected) else [f"{SERVERS}: floor server image {image.group(1)}, the floor is {expected}"]
     allowed = update_rule(root)
-    newer = (f"{major}.{int(minor) + 1}", f"{int(major) + 1}.0")
-    if not allowed.search(line) or not allowed.search(expected) or any(allowed.search(version) for version in newer):
+    other = (
+        f"{major}.{int(minor) + 1}",
+        f"{major}.{minor}0",
+        f"{int(major) + 1}.0",
+        f"{int(major) + 1}.{minor}",
+        *((f"{major}.{int(minor) - 1}",) if int(minor) > 0 else ()),
+    )
+    if not allowed.search(line) or not allowed.search(expected) or any(allowed.search(version) for version in other):
         wrong.append(f"{UPDATES}: the floor server image rule {allowed.pattern} does not hold updates to {line}")
     return wrong
 

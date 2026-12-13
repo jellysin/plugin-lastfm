@@ -1,21 +1,27 @@
 # Validation record
 
+> Current floor: the plugin compiles against Jellyfin 12.4.0 (`targetAbi`
+> `12.4.0.0`), CI runs the server checks on Jellyfin 12.4, and Jellyfin 12.0 to 12.3
+> servers are no longer supported. The sections below record the historical
+> observations made before the floor moved to 12.4.
+
 Validation on 2026-10-12 used .NET SDK 10.0.401, Node 24.21.0, the repository
-lockfiles and two pinned Jellyfin images, the oldest and the newest supported server:
+lockfiles and two then-pinned Jellyfin images, the oldest and the newest supported
+server at that time:
 
-- Jellyfin 12.0.0: `jellyfin/jellyfin:12.0@sha256:baba630419915985442f315f08b0cf46d9f4c8a0cc4bd38e94a6d35751dd5ef5`
-- Jellyfin 12.2.0: `jellyfin/jellyfin:12.2@sha256:357724bf0ae27a672c7cbaa899db2d9abeb13dbd8657ccce750258a4c059d037`
+- Jellyfin 12.0 (`sha256:baba630419915985442f315f08b0cf46d9f4c8a0cc4bd38e94a6d35751dd5ef5`)
+- Jellyfin 12.2 (`sha256:357724bf0ae27a672c7cbaa899db2d9abeb13dbd8657ccce750258a4c059d037`)
 
-The plugin is compiled against Jellyfin 12.0.0 and the same build is loaded on both
-servers. Every server run asks the started server for its version and fails unless it
-is the release the image tag names.
+For that record the plugin was compiled against that earlier 12.0 floor and the same
+build was loaded on both servers. Every server run asks the started server for its
+version and fails unless it is the release the image tag names.
 
-A third pinned image, Jellyfin 12.1.0
-(`jellyfin/jellyfin:12.1@sha256:78d3ea1207d1322471fcac39a614f004f2ccf7e878f95ab2977d752f07e4dd7e`),
-is used by the native fixture only, because 12.1 is the first release with the
+A third then-pinned image, Jellyfin 12.1
+(`sha256:78d3ea1207d1322471fcac39a614f004f2ccf7e878f95ab2977d752f07e4dd7e`),
+was used by the native fixture only, because 12.1 is the first release with the
 playlist visibility rule described further down. The smoke harness and
-the library load check were not run on 12.1 for this record; CI runs both there since
-issue #63.
+the library load check were not run on 12.1 for this record; CI ran both there from
+issue #63 until the floor moved to 12.4.
 
 The table records the hosted run for `22a7a2e` with Python 3.14.8; every number in it
 is read from the log of that run. The checks were not repeated locally for that
@@ -121,8 +127,9 @@ reads the owner's top tracks, matches none of them because every track is blocke
 and answers HTTP 409 before it looks the playlist up or writes to it; no pending write
 remains, and after the limit is lifted the playlist and its recipe are unchanged. The
 same refresh without the limit rewrites the playlist from the top tracks. Observed on
-Jellyfin 12.2.0 on 2026-10-17; CI runs the check on the 12.0, 12.1 and 12.2
-servers. When some tracks stay allowed, the plugin looks the playlist up as
+Jellyfin 12.2.0 on 2026-10-17; CI ran the check on the 12.0, 12.1 and 12.2
+servers before the floor moved to 12.4 and now runs it on the 12.4 floor and newest
+Jellyfin 12. When some tracks stay allowed, the plugin looks the playlist up as
 its owner and stops with "unavailable" if the server does not return it: with the
 empty-match refusal removed, the 12.2.0 server answered that lookup with HTTP 403.
 

@@ -63,7 +63,8 @@ def cases(documents):
     """Return the references to ask about: the repository's own, which is the floor, and one on each side of it."""
     current = referenced(documents)
     major, minor, _ = (int(part) for part in current.split("."))
-    return {"at the floor": current, "above the floor": f"{major}.{minor + 1}.0", "below the floor": f"{major - 1}.0.0"}
+    below = f"{major}.{minor - 1}.0" if minor else f"{major - 1}.0.0"
+    return {"at the floor": current, "above the floor": f"{major}.{minor + 1}.0", "below the floor": below}
 
 
 def ask(tooling, root, documents, scratch):

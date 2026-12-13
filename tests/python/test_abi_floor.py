@@ -12,11 +12,11 @@ from tools.abi_floor import PLUGIN, FloorError, floor, main, mismatches, referen
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>{}</ItemGroup></Project>'
 REFERENCE = '<PackageReference Include="{}" Version="{}" PrivateAssets="all" />'
-SERVERS = 'IMAGES = {{\n    "floor": "jellyfin/jellyfin:{}@sha256:' + "a" * 64 + '",\n    "newest": "jellyfin/jellyfin:12.2@sha256:' + "b" * 64 + '",\n}}\n'
-PATTERN = "/^12\\.0(?:\\.|$)/"
+SERVERS = 'IMAGES = {{\n    "floor": "jellyfin/jellyfin:{}@sha256:' + "a" * 64 + '",\n    "newest": "jellyfin/jellyfin:12.4@sha256:' + "b" * 64 + '",\n}}\n'
+PATTERN = "/^12\\.4(?:\\.|$)/"
 
 
-def planted(root, compiled="12.0.0", plugin="12.0.0", target="12.0.0.0", package="Jellyfin.Controller", image="12.0", pattern=PATTERN, moved=None):
+def planted(root, compiled="12.4.0", plugin="12.4.0", target="12.4.0.0", package="Jellyfin.Controller", image="12.4", pattern=PATTERN, moved=None):
     """Write the smallest tree the check reads: a descriptor, the plugin project, a test project, the server images and their update rule."""
     root = Path(root)
     project = root / (moved or PLUGIN)
@@ -43,7 +43,7 @@ class FloorTests(unittest.TestCase):
         self.root = scratch.name
 
     def test_repository_references_equal_its_floor(self):
-        self.assertEqual("12.0.0", floor(ROOT))
+        self.assertEqual("12.4.0", floor(ROOT))
         self.assertEqual([], mismatches(ROOT))
         self.assertEqual(3, len(references(ROOT)))
         self.assertNotIn(PLUGIN, [file for file, _, _ in references(ROOT)])
@@ -51,24 +51,36 @@ class FloorTests(unittest.TestCase):
     def test_matching_tree_passes_and_ignores_build_output(self):
         self.assertEqual([], mismatches(planted(self.root)))
 
-    def test_newer_compile_reference_is_reported(self):
-        found = mismatches(planted(self.root, compiled="12.2.0"))
-        self.assertEqual(["tests/Tests.csproj: Jellyfin.Controller 12.2.0, the floor is 12.0.0"], found)
+    def test_newer_or_older_compile_reference_is_reported(self):
+        for version in ("12.3.0", "12.5.0"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as root:
+                found = mismatches(planted(root, compiled=version))
+                self.assertEqual([f"tests/Tests.csproj: Jellyfin.Controller {version}, the floor is 12.4.0"], found)
 
     def test_the_plugin_project_is_left_to_the_release_helper(self):
-        self.assertEqual([], mismatches(planted(self.root, plugin="12.2.0")))
+        for version in ("12.3.0", "12.5.0"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as root:
+                self.assertEqual([], mismatches(planted(root, plugin=version)))
 
     def test_raising_the_floor_alone_reports_every_place_that_names_it(self):
-        found = mismatches(planted(self.root, target="12.2.0.0"))
+        found = mismatches(planted(self.root, target="12.5.0.0"))
         self.assertEqual(["tests/Tests.csproj", "tools/smoke.py", "renovate.json"], [line.split(":")[0] for line in found])
 
-    def test_floor_server_on_a_newer_release_is_reported(self):
-        self.assertEqual(["tools/smoke.py: floor server image 12.2, the floor is 12.0.0"], mismatches(planted(self.root, image="12.2")))
+    def test_floor_server_on_a_newer_or_older_release_is_reported(self):
+        for version in ("12.3", "12.5"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as root:
+                self.assertEqual([f"tools/smoke.py: floor server image {version}, the floor is 12.4.0"], mismatches(planted(root, image=version)))
         with tempfile.TemporaryDirectory() as root:
-            self.assertEqual([], server_mismatches(planted(root, image="12.0.0")))
+            self.assertEqual([], server_mismatches(planted(root, image="12.4.0")))
 
     def test_update_rule_that_lets_the_floor_server_move_is_reported(self):
-        loose = {"any Jellyfin 12": "/^12(?:\\.|$)/", "another release": "/^12\\.1(?:\\.|$)/", "next major": "/^1[23]\\.0(?:\\.|$)/"}
+        loose = {
+            "any Jellyfin 12": "/^12(?:\\.|$)/",
+            "older release allowed": "/^12\\.[34](?:\\.|$)/",
+            "another release": "/^12\\.3(?:\\.|$)/",
+            "unanchored minor": "/^12\\.4/",
+            "next major": "/^1[23]\\.4(?:\\.|$)/",
+        }
         for label, pattern in loose.items():
             with self.subTest(label), tempfile.TemporaryDirectory() as root:
                 (found,) = mismatches(planted(root, pattern=pattern))
@@ -79,12 +91,12 @@ class FloorTests(unittest.TestCase):
             "no Jellyfin reference beside the plugin's": {"package": "MediaBrowser.Controller"},
             "plugin project not where the release helper checks it": {"moved": "src/Plugin.csproj"},
             "descriptor without a target": {"target": None},
-            "target with a revision": {"target": "12.0.0.1"},
-            "target without a revision": {"target": "12.0.0"},
+            "target with a revision": {"target": "12.4.0.1"},
+            "target without a revision": {"target": "12.4.0"},
             "no floor server image": {"image": "latest"},
             "no update rule for the floor server": {"pattern": None},
-            "update rule that is not a pattern": {"pattern": "12.0"},
-            "update rule with a broken pattern": {"pattern": "/^12\\.0(/"},
+            "update rule that is not a pattern": {"pattern": "12.4"},
+            "update rule with a broken pattern": {"pattern": "/^12\\.4(/"},
         }
         for label, changes in refused.items():
             with self.subTest(label), tempfile.TemporaryDirectory() as root, self.assertRaises(FloorError):
@@ -106,7 +118,7 @@ class FloorTests(unittest.TestCase):
 
     def test_exit_status_separates_findings_from_errors(self):
         statuses = {}
-        for label, changes in {"clean": {}, "finding": {"compiled": "12.2.0"}, "error": {"target": None}}.items():
+        for label, changes in {"clean": {}, "finding": {"compiled": "12.5.0"}, "error": {"target": None}}.items():
             with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 statuses[label] = main(["--directory", str(planted(root, **changes))])
         self.assertEqual({"clean": 0, "finding": 1, "error": 2}, statuses)

@@ -14,12 +14,13 @@ exits 0). The tag stays because the [changelog](../CHANGELOG.md) compares 0.4.0 
 it; on 2026-11-10 the maintainer decided to publish no 0.3.0 release, as recorded in
 [pull request 282](https://github.com/jellysin/plugin-lastfm/pull/282).
 
-The plugin is compiled against Jellyfin 12.0.0 and supports Jellyfin 12 from there
-up. The automated server checks run on Jellyfin 12.0.0 and 12.2.0 on every change, and
-the native fixture, the smoke harness and the library load budget also on 12.1.0.
-Observations named for 12.0.0 were made on 2026-09-08 with the project application
-and a live Last.fm account on the 12.0 image. The Last.fm browser grant and a live
-scrobble were repeated on 12.2.0 on 2026-10-12 with a canary build
+The plugin is compiled against Jellyfin 12.4.0 and supports Jellyfin 12.4 and later;
+Jellyfin 12.0 to 12.3 servers are no longer supported. The automated server checks run
+on Jellyfin 12.4 on every change. Historical observations named below for the earlier
+12.0, 12.1 and 12.2 images were recorded before the floor moved to 12.4: those on the
+12.0 image were made on 2026-09-08 with the project application and a live Last.fm
+account, and the Last.fm browser grant and a live scrobble were repeated on 12.2.0 on
+2026-10-12 with a canary build
 ([validation record](validation.md#observed-on-2026-10-12-with-jellyfin-1220)). The
 same day the history and charts views, a discovery result and the native administrator
 form passed on 12.2.0 in a browser against a Last.fm stand-in, without a live account

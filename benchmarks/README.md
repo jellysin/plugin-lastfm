@@ -16,8 +16,9 @@ budgets; no network, disk or library query runs inside the playback callback.
 CI first runs the harness with `--self-test`, which requires each budget to refuse a
 planted result just above it and to accept one at the budget.
 
-Measured on 2026-10-11 for `5489d0a`. The harness runs in one process against the
-Jellyfin 12.0.0 interfaces the plugin is compiled with; no server takes part, so
+Measured on 2026-10-11 for `5489d0a` (before the ABI floor moved to Jellyfin 12.4.0,
+ending support for 12.0 to 12.3 servers). The harness runs in one process against the
+Jellyfin 12.4.0 interfaces the plugin is compiled with; no server takes part, so
 these numbers do not depend on the server release.
 
 | Run | Producers | Median | p95 | p99 | Mean allocation |
@@ -51,7 +52,8 @@ harness's uniquely owned containers, volumes and fixtures are cleaned up.
 Measured on 2026-10-11 for `5489d0a`, one run each, before the delivery check was
 added; each request type then recorded 200 samples. At that commit CI enforced the
 budget on Jellyfin 12.2.0 only; the 12.0.0 row is a local run for comparison on the
-same host. CI now enforces it on 12.2.0 and 12.1.0.
+same host. CI now enforces it on Jellyfin 12.4 (servers 12.0 to 12.3 are no longer
+supported).
 
 | Run | Server | Scan | Request | Median | p95 | p99 |
 | --- | --- | ---: | --- | ---: | ---: | ---: |

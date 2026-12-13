@@ -54,7 +54,8 @@ and later additionally hide the playlist itself, while 12.0 shows it empty. The 
 expects each behaviour from the release the server reported. The plugin keeps the
 recipe throughout, a second ordinary user never sees playlist or recipe, and lifting
 the limit returns the playlist unchanged. The 12.1 boundary comes from the server
-source at tag `v12.1` and is observed on the pinned 12.0, 12.1 and 12.2 servers.
+source at tag `v12.1` and was observed on the 12.0, 12.1 and 12.2 servers before the
+floor moved to 12.4 (servers 12.0 to 12.3 are no longer supported).
 
 A second user, connected through the Last.fm stand-in, refreshes its generated
 playlist while the same limit blocks every track. The refresh has to read the
@@ -75,8 +76,8 @@ python tests/integration/native_userdata.py \
   --server floor
 ```
 
-`--server` takes `floor` (the oldest supported Jellyfin), `newest` or `12.1`, the
-images pinned in `tools/smoke.py`; without it the newest runs. CI runs all three. The
+`--server` takes `floor` (the oldest supported Jellyfin, 12.4) or `newest`, the
+images pinned in `tools/smoke.py`; without it the newest runs. CI runs both. The
 report records the image and the release the server reported.
 
 The host and generated volumes are removed after success or failure. Diagnostic
@@ -206,10 +207,10 @@ a sign-in prompt:
 ```sh
 python tests/integration/settings_entry.py \
   --plugin src/JellySin.Plugin.Lastfm/bin/Release/net10.0/JellySin.Plugin.Lastfm.dll \
-  --server '12.2' --evidence build/settings-entry-12.2
+  --server floor --evidence build/settings-entry-floor
 ```
 
-`--server` accepts `12.2` or `newest`. `--plant moved-layout` simulates a breaking
+`--server` accepts `floor` or `newest`. `--plant moved-layout` simulates a breaking
 Jellyfin web client layout change by installing a MutationObserver in the browser
 that renames anchor classes before the page renders; the run passes only when
 the row check fails and records that refusal in `result.json`.
@@ -318,7 +319,7 @@ before the install, after it and after each restart, and the SHA-256 of the inst
 assembly.
 
 ```sh
-python3 tests/integration/catalog_install.py --version 0.5.0.0 --server 12.2 \
+python3 tests/integration/catalog_install.py --version 0.5.0.0 --server newest \
   --report build/catalog-install-0.5.0.json
 ```
 

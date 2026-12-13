@@ -68,7 +68,8 @@ account. Last.fm passwords and session keys are never entered into the dashboard
 
 ### Installation after the first release
 
-1. Run Jellyfin 12 and add the **JellySin Plugin Repository** in the administrator dashboard:
+1. Run Jellyfin 12.4 or later and add the **JellySin Plugin Repository** in the
+   administrator dashboard:
    `https://raw.githubusercontent.com/jellysin/repo/main/manifest.json`.
 2. Install **JellySin Last.fm** when it appears in the Plugin Repository, then restart Jellyfin.
 3. As administrator, open the plugin's settings page and select **Connect Last.fm**
@@ -76,10 +77,11 @@ account. Last.fm passwords and session keys are never entered into the dashboard
 4. Every other user opens the Last.fm row of Jellyfin's user settings, selects
    **Connect Last.fm** and enables the features they want for their account.
 
-Jellyfin 10.11 is unsupported. Users of the older Last.fm plugin must remove it,
-restart Jellyfin and reconnect their accounts in this plugin. The new GUID is
-`2034650d-a290-4a16-b195-89fb44cfb932`; old credentials and XML settings are not
-silently copied. See [migration](docs/migration.md).
+Jellyfin 10.11 and Jellyfin 12.0 to 12.3 are unsupported. Users of the older
+Last.fm plugin must remove it, restart Jellyfin and reconnect their accounts in
+this plugin. The new GUID is `2034650d-a290-4a16-b195-89fb44cfb932`; old
+credentials and XML settings are not silently copied. See
+[migration](docs/migration.md).
 
 ### Removing the plugin
 
@@ -92,9 +94,10 @@ server, and Last.fm keeps each authorization until its user revokes it there.
 
 ### Jellyfin versions and clients
 
-The plugin is compiled against Jellyfin 12.0.0 and supports Jellyfin 12 from there
-up. Every change is checked on Jellyfin 12.0.0, 12.1.0 and 12.2.0; [release readiness](docs/release-readiness.md) names what each check
-covers.
+The plugin is compiled against Jellyfin 12.4.0 and supports Jellyfin 12.4 and
+later; Jellyfin 12.0 to 12.3 servers are no longer supported. Every change is
+checked on Jellyfin 12.4; [release readiness](docs/release-readiness.md) names
+what each check covers.
 
 Scrobbling reads the playback reports the server receives, whichever client sends
 them; a client that reports no playback to the server produces no listen. Some
