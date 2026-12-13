@@ -9,7 +9,7 @@ for _entry in (ROOT / "tests" / "integration", ROOT / "tools"):
     if str(_entry) not in sys.path:
         sys.path.insert(0, str(_entry))
 
-from tools.favourites_load import SmokeFailure, check_unchanged_runs, summary_lines  # noqa: E402
+from tools.favourites_load import SmokeFailure, check_unchanged_runs, summary_lines  # noqa: E402 - imported after the sys.path setup above
 
 
 def sample_runs() -> list[dict]:

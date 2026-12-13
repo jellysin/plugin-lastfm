@@ -9,8 +9,8 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-import console  # noqa: E402
-from tools.licence_coverage import CoverageError, main, mit_unlabelled, pattern, undeclared  # noqa: E402
+import console  # noqa: E402 - imported after the sys.path setup above
+from tools.licence_coverage import CoverageError, main, mit_unlabelled, pattern, undeclared  # noqa: E402 - imported after the sys.path setup above
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 REUSE_TOML = """version = 1

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 for _entry in (ROOT / "tests" / "integration", ROOT / "tools"):
     if str(_entry) not in sys.path:
         sys.path.insert(0, str(_entry))
-from proxied_sign_in import SmokeFailure, proxy_writes, read_results  # noqa: E402
+from proxied_sign_in import SmokeFailure, proxy_writes, read_results  # noqa: E402 - imported after the sys.path setup above
 
 RESULTS = [{"name": "a scenario", "passed": False, "detail": "refused"}]
 
