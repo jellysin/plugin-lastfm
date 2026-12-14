@@ -6,7 +6,8 @@
 # guards (feeding non-object entries) are the second barrier. Known limits, tracked in issue 338:
 # - a variable first bound to XML elements and later rebound to parsed entries keeps the XML exemption;
 # - a guard whose invalid branch exits only on some paths (`if strict: continue`) still counts as an exit;
-# - a guard on one name does not follow a copy of the value under another name.
+# - a guard on one name does not follow a copy of the value under another name;
+# - a loop variable rebound after its guard (`entry = None`) keeps the guard's exemption.
 #
 # A read counts as checked only inside the same loop as the guard: in the body of `if isinstance(entry, dict)` (also
 # as either side of `and`), in the `else` of `if not isinstance(entry, dict)`, after such a guard that ends in
@@ -299,3 +300,50 @@ rules:
                   - metavariable: $T
                     regex: ^(dict|Mapping|[A-Za-z_][\w.]*\.Mapping)$
                   - focus: $B
+            # XML elements and protected reads stay quiet here as in the main alternative.
+            - not:
+                inside:
+                  any:
+                    - |
+                      for $X in $ELEM.findall(...):
+                        ...
+                    - |
+                      for $X in $ELEM.iter(...):
+                        ...
+                    - |
+                      $ITER = $ELEM.findall(...)
+                      ...
+                      for $X in $ITER:
+                        ...
+                    - |
+                      $ITER = $ELEM.iter(...)
+                      ...
+                      for $X in $ITER:
+                        ...
+                    - |
+                      try:
+                        ...
+                        $ITER = $ELEM.findall(...)
+                        ...
+                      except ...:
+                        ...
+                      ...
+                      for $X in $ITER:
+                        ...
+                    - |
+                      try:
+                        ...
+                        $ITER = $ELEM.iter(...)
+                        ...
+                      except ...:
+                        ...
+                      ...
+                      for $X in $ITER:
+                        ...
+            - not:
+                inside:
+                  all:
+                    - isinstance($X, $U) and ...
+                  where:
+                    - metavariable: $U
+                      regex: ^(dict|Mapping|[A-Za-z_][\w.]*\.Mapping)$

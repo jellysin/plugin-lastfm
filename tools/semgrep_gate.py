@@ -156,6 +156,12 @@ PLANTED = {
         "    if isinstance(entry, dict):",
         "        for entry in entries:",
         f'            entry.get("name")  # {MARK}',
+        'for entry in DOCUMENT.findall("item"):',
+        "    if not isinstance(entry, dict):",
+        '        entry.get("name")',
+        "for entry in ENTRIES:",
+        "    if not isinstance(entry, dict):",
+        '        isinstance(entry, Mapping) and entry.get("name")',
         "",
     ]),
     "planted.cs": "\n".join([
