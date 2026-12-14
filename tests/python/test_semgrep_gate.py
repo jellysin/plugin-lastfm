@@ -162,10 +162,33 @@ class ScannersPythonTests(unittest.TestCase):
         suffix = f" {setting}" if setting else ""
         return workflow[:setup_at + line.start()] + f"          python-version:{suffix}" + workflow[setup_at + line.end():]
 
+    @staticmethod
+    def launcher_versions() -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Return the python-version settings accepted and refused for the launcher line SEMGREP_PYTHON."""
+        line = semgrep_gate.SEMGREP_PYTHON
+        major, minor = (int(part) for part in line.split("."))
+        accepted = (f'"{line}"', f'"{line}.11"', f"'{line}.11'", f"{line}.0")
+        refused = (
+            f'"{major}.{minor - 1}"', f'"{major}.{minor + 1}"', f'"{line}0"', f'"{line}.x"', f'"{line}rc1"',
+            '""', "''", "", f'"{line}."', f'"{line}.11.1"', f'"{major}x{minor}"',
+        )
+        return accepted, refused
+
+    def check_launcher_versions(self, workflow: str) -> None:
+        """Assert that the scanners check accepts and refuses the versions derived from the launcher line."""
+        accepted, refused = self.launcher_versions()
+        for setting in accepted:
+            with self.subTest(line=semgrep_gate.SEMGREP_PYTHON, accepted=setting):
+                self.assertEqual(scanners_python_problems(self.with_scanners_python(workflow, setting)), [])
+        expected = [f"scanners setup-python must use Python {semgrep_gate.SEMGREP_PYTHON}"]
+        for setting in refused:
+            with self.subTest(line=semgrep_gate.SEMGREP_PYTHON, refused=setting):
+                self.assertEqual(scanners_python_problems(self.with_scanners_python(workflow, setting)), expected)
+
     def test_accepts_patch_pin_of_the_launcher_python(self):
         """Both the minor line and a patch pin of that minor are accepted."""
         workflow = CI.read_text(encoding="utf-8")
-        for accepted in (f'"{semgrep_gate.SEMGREP_PYTHON}"', '"3.14.11"', "'3.14.11'", "3.14.0"):
+        for accepted in self.launcher_versions()[0]:
             with self.subTest(version=accepted):
                 self.assertEqual(scanners_python_problems(self.with_scanners_python(workflow, accepted)), [])
 
@@ -173,13 +196,22 @@ class ScannersPythonTests(unittest.TestCase):
         """Other minors, pre-releases, non-numeric patches and empty versions are refused."""
         workflow = CI.read_text(encoding="utf-8")
         expected = [f"scanners setup-python must use Python {semgrep_gate.SEMGREP_PYTHON}"]
-        refused_settings = (
-            '"3.13"', '"3.15"', '"3.140"', '"3.14.x"', '"3.14rc1"',
-            '""', "''", "", '"3.14."', '"3.14.11.1"', '"3x14"',
-        )
-        for refused in refused_settings:
+        for refused in self.launcher_versions()[1]:
             with self.subTest(version=refused):
                 self.assertEqual(scanners_python_problems(self.with_scanners_python(workflow, refused)), expected)
+
+    def test_versions_follow_a_moved_launcher_line(self):
+        """When SEMGREP_PYTHON moves to another line, the derived versions move with it and the old line is refused."""
+        workflow = CI.read_text(encoding="utf-8")
+        old_line = semgrep_gate.SEMGREP_PYTHON
+        major, minor = (int(part) for part in old_line.split("."))
+        for moved in (f"{major}.{minor + 1}", f"{major}.{minor + 10}"):
+            with self.subTest(moved=moved), mock.patch.object(semgrep_gate, "SEMGREP_PYTHON", moved):
+                self.check_launcher_versions(workflow)
+                self.assertEqual(
+                    scanners_python_problems(self.with_scanners_python(workflow, f'"{old_line}"')),
+                    [f"scanners setup-python must use Python {moved}"],
+                )
 
 
 class PinTests(unittest.TestCase):
