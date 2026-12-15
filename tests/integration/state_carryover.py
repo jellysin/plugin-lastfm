@@ -212,36 +212,51 @@ def wait_settled(admin: Client, tracks: int = LIBRARY_TRACKS) -> None:
     deadline = time.monotonic() + SETTLE_SECONDS
     items: list[dict[str, Any]] = []
 
-    def remaining_seconds() -> float:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError
-        return remaining
-
     def request_timeout() -> float:
-        remaining = remaining_seconds()
-        return min(REQUEST_TIMEOUT_SECONDS, remaining)
+        return min(REQUEST_TIMEOUT_SECONDS, deadline - time.monotonic())
 
+    def start_scan() -> dict[str, Any] | None:
+        remaining = request_timeout()
+        if remaining <= 0:
+            return None
+        previous = scan_task(admin, timeout=remaining)
+        remaining = request_timeout()
+        if remaining <= 0:
+            return None
+        admin.request("/Library/Refresh", "POST", expected=204, timeout=remaining)
+        return previous
+
+    cause = None
     try:
-        before = (scan_task(admin, timeout=request_timeout()).get("lastexecutionresult") or {}).get("endtimeutc")
-        admin.request("/Library/Refresh", "POST", expected=204, timeout=request_timeout())
-        for _ in range(SETTLE_POLLS):
-            task = scan_task(admin, timeout=request_timeout())
-            result = task.get("lastexecutionresult") or {}
-            # A request during a running scan cancels it and queues a new one; only a completed scan settles the library.
-            if task["state"] == "Idle" and result.get("endtimeutc") != before and result.get("status") == "Completed":
-                items = audio_items(admin, timeout=request_timeout())
-                names = [item["name"] for item in items]
-                if len(items) == tracks and len(set(names)) == tracks and all(item.get("artists") for item in items):
-                    remaining_seconds()
-                    return
-            time.sleep(min(SETTLE_POLL_SECONDS, remaining_seconds()))
-    except (SmokeFailure, TimeoutError):
+        previous = start_scan()
+        if previous is not None:
+            before = (previous.get("lastexecutionresult") or {}).get("endtimeutc")
+            for _ in range(SETTLE_POLLS):
+                remaining = request_timeout()
+                if remaining <= 0:
+                    break
+                task = scan_task(admin, timeout=remaining)
+                result = task.get("lastexecutionresult") or {}
+                # Refresh can cancel a running scan and queue another, so wait for a new completed scan.
+                if task["state"] == "Idle" and result.get("endtimeutc") != before and result.get("status") == "Completed":
+                    remaining = request_timeout()
+                    if remaining <= 0:
+                        break
+                    items = audio_items(admin, timeout=remaining)
+                    names = [item["name"] for item in items]
+                    if len(items) == tracks and len(set(names)) == tracks and all(item.get("artists") for item in items):
+                        return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(SETTLE_POLL_SECONDS, remaining))
+    except (SmokeFailure, TimeoutError) as error:
         if time.monotonic() < deadline:
             raise
+        cause = error
 
     raise SmokeFailure(f"The library did not settle on {tracks} distinct tracks with artists within {SETTLE_SECONDS} seconds: "
-                       f"{[(item['name'], item.get('artists')) for item in items]}.")
+                       f"{[(item['name'], item.get('artists')) for item in items]}.") from cause
 
 
 def plugin_version(client: Client) -> str:

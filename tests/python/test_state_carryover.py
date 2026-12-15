@@ -147,6 +147,7 @@ class WaitSettledTests(unittest.TestCase):
         self.requests = []
         self.scans = iter(())
         self.audio = iter(())
+        self.audio_failure = None
         self.admin = mock.Mock(spec=state_carryover.Client)
         self.admin.request.side_effect = self.request
         self.enterContext(mock.patch.object(state_carryover.time, "monotonic", side_effect=lambda: self.now))
@@ -163,6 +164,8 @@ class WaitSettledTests(unittest.TestCase):
         if (path, method, expected) == ("/Library/Refresh", "POST", 204):
             return None
         if path == self.AUDIO_PATH:
+            if self.audio_failure is not None:
+                raise self.audio_failure
             return {"items": next(self.audio)}
         self.fail(f"Unexpected request: {method} {path}")
 
@@ -201,12 +204,36 @@ class WaitSettledTests(unittest.TestCase):
     def test_caps_request_timeouts_at_the_remaining_budget(self):
         self.request_seconds = 19
         self.scans = iter([self.RUNNING_SCAN] * 4 + [self.COMPLETED_SCAN])
-        self.audio = iter([[{"name": "First", "artists": ["Artist"]}]])
+        self.audio = iter([[{"name": "First", "artists": []}]])
 
         with self.assertRaisesRegex(SmokeFailure, "The library did not settle"):
             state_carryover.wait_settled(self.admin, tracks=1)
 
         self.assertEqual(self.requests[-1][0], self.AUDIO_PATH)
+        self.assert_timeouts_within_budget()
+
+    def test_accepts_tracks_first_observed_after_the_deadline(self):
+        self.request_seconds = 19
+        self.scans = iter([self.RUNNING_SCAN] * 4 + [self.COMPLETED_SCAN])
+        self.audio = iter([[{"name": "First", "artists": ["Artist"]}]])
+
+        state_carryover.wait_settled(self.admin, tracks=1)
+
+        self.assertEqual(self.requests[-1][0], self.AUDIO_PATH)
+        self.assertGreater(self.now - self.started, state_carryover.SETTLE_SECONDS)
+        self.assert_timeouts_within_budget()
+
+    def test_chains_request_failure_after_the_deadline(self):
+        self.request_seconds = 19
+        self.scans = iter([self.RUNNING_SCAN] * 4 + [self.COMPLETED_SCAN])
+        self.audio_failure = SmokeFailure("GET /Items returned HTTP 503.")
+
+        with self.assertRaisesRegex(SmokeFailure, "The library did not settle") as caught:
+            state_carryover.wait_settled(self.admin, tracks=1)
+
+        self.assertIs(caught.exception.__cause__, self.audio_failure)
+        self.assertEqual(self.requests[-1][0], self.AUDIO_PATH)
+        self.assertGreater(self.now - self.started, state_carryover.SETTLE_SECONDS)
         self.assert_timeouts_within_budget()
 
 
