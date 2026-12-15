@@ -20,9 +20,10 @@ The plugin is in development; the first release is [0.1.0](https://github.com/je
    (`src/JellySin.Plugin.Lastfm/Web/index.html` line 29). The browser opens
    Last.fm's authorization page and returns connected; there is no separate page
    and no second Jellyfin sign-in. Opened outside the Jellyfin web client, the
-   address `/JellySin/Lastfm/` from earlier builds shows only an **Open in Jellyfin**
-   link to those user settings (`src/JellySin.Plugin.Lastfm/Web/index.html` lines
-   19-23, `web/account.ts` line 14).
+   address `/JellySin/Lastfm/` from earlier builds shows an **Open in Jellyfin** card
+   in place of the account controls; its **Open user settings** link leads to those
+   user settings (`src/JellySin.Plugin.Lastfm/Web/index.html` lines 19-23,
+   `web/account.ts` lines 14-15).
 5. Enable scrobbling and optional music features for that account. Review favourite
    removals and history import previews before applying changes.
 
