@@ -7,7 +7,7 @@ It does not replace an older plugin automatically and cannot run on Jellyfin 10.
 The plugin is in development; the first release is [0.1.0](https://github.com/jellysin/plugin-lastfm/releases/tag/v0.1.0).
 
 Before you start, check that the server hosts the Jellyfin web client. A server that
-does not gets no Last.fm row in user settings, and the plugin logs that the entry is
+does not host it gets no Last.fm row in user settings, and the plugin logs that the entry is
 unavailable (`src/JellySin.Plugin.Lastfm/Api/WebClientEntry.cs` lines 26-29), so users
 could not connect in step 4 after step 2 has removed the previous plugin.
 
