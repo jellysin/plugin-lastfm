@@ -2,12 +2,14 @@
 
 ## Account connection
 
-The user page opens from the Last.fm row of Jellyfin's user settings using the
-web client session, or lives at `/JellySin/Lastfm/`, prefixed by Jellyfin's configured
-base path. Select **Connect Last.fm**. The browser opens Last.fm; after you allow access
-it returns to the page and the connection completes without a further step. You never
-send a Last.fm password to this plugin. An administrator can connect their own account
-the same way from the plugin's settings page in Jellyfin's web interface.
+The user page opens from the Last.fm row of Jellyfin's user settings using the web client
+session. The row exists only when the server hosts the Jellyfin web client; on a server
+that does not, there is no row and the plugin logs that the entry is unavailable, while
+scrobbling and the administrator settings keep working. Select **Connect Last.fm**.
+The browser opens Last.fm; after you allow access it returns to the page and the
+connection completes without a further step. You never send a Last.fm password to this
+plugin. An administrator can connect their own account the same way from the plugin's
+settings page in Jellyfin's web interface.
 
 A pending attempt belongs to one Jellyfin user and one browser, can be used once
 and expires after 10 minutes. If the return does not connect, start again:
