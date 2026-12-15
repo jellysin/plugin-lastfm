@@ -1,4 +1,4 @@
-"""Unit tests for pure parts of the state carry-over check: assembly extraction and CLI parsing."""
+"""Unit tests for the state carry-over check."""
 
 from __future__ import annotations
 
@@ -130,6 +130,84 @@ class DownloadReleaseTests(unittest.TestCase):
         request = urllib.request.Request("https://github.com/plugin.zip")
         followed = handler.redirect_request(request, None, 302, "Found", {}, "https://objects.invalid/plugin.zip")
         self.assertEqual(followed.full_url, "https://objects.invalid/plugin.zip")
+
+
+class WaitSettledTests(unittest.TestCase):
+    RUNNING_SCAN = {"key": "RefreshLibrary", "state": "Running"}
+    COMPLETED_SCAN = {
+        "key": "RefreshLibrary",
+        "state": "Idle",
+        "lastexecutionresult": {"endtimeutc": "new", "status": "Completed"},
+    }
+    AUDIO_PATH = "/Items?recursive=true&includeItemTypes=Audio&limit=50"
+
+    def setUp(self):
+        self.started = self.now = 100.0
+        self.request_seconds = 1.0
+        self.requests = []
+        self.scans = iter(())
+        self.audio = iter(())
+        self.admin = mock.Mock(spec=state_carryover.Client)
+        self.admin.request.side_effect = self.request
+        self.enterContext(mock.patch.object(state_carryover.time, "monotonic", side_effect=lambda: self.now))
+        self.enterContext(mock.patch.object(state_carryover.time, "sleep", side_effect=self.advance))
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    def request(self, path, method="GET", *, expected=200, timeout=20):
+        self.requests.append((path, self.now, timeout))
+        self.advance(self.request_seconds)
+        if path == "/ScheduledTasks":
+            return [next(self.scans, self.RUNNING_SCAN)]
+        if (path, method, expected) == ("/Library/Refresh", "POST", 204):
+            return None
+        if path == self.AUDIO_PATH:
+            return {"items": next(self.audio)}
+        self.fail(f"Unexpected request: {method} {path}")
+
+    def assert_timeouts_within_budget(self):
+        deadline = self.started + state_carryover.SETTLE_SECONDS
+        for path, started, timeout in self.requests:
+            with self.subTest(path=path, started=started):
+                self.assertGreater(timeout, 0)
+                self.assertLessEqual(timeout, 20)
+                self.assertLessEqual(timeout, deadline - started)
+
+    def test_waits_for_a_completed_scan_and_distinct_titles(self):
+        self.scans = iter([self.RUNNING_SCAN, self.RUNNING_SCAN, self.COMPLETED_SCAN, self.COMPLETED_SCAN])
+        first = {"name": "First", "artists": ["Artist"]}
+        second = {"name": "Second", "artists": ["Artist"]}
+        self.audio = iter([[first, first], [first, second]])
+
+        state_carryover.wait_settled(self.admin, tracks=2)
+
+        self.assertEqual([path for path, _, _ in self.requests], [
+            "/ScheduledTasks", "/Library/Refresh", "/ScheduledTasks", "/ScheduledTasks",
+            self.AUDIO_PATH, "/ScheduledTasks", self.AUDIO_PATH,
+        ])
+
+    def test_slow_requests_stop_when_the_scan_budget_expires(self):
+        self.request_seconds = 19
+        budget = state_carryover.SETTLE_SECONDS
+
+        with self.assertRaisesRegex(SmokeFailure, f"The library did not settle.*within {budget} seconds"):
+            state_carryover.wait_settled(self.admin, tracks=2)
+
+        self.assertGreaterEqual(self.now - self.started, budget)
+        self.assertLessEqual(self.now - self.started, budget + 20)
+        self.assert_timeouts_within_budget()
+
+    def test_caps_request_timeouts_at_the_remaining_budget(self):
+        self.request_seconds = 19
+        self.scans = iter([self.RUNNING_SCAN] * 4 + [self.COMPLETED_SCAN])
+        self.audio = iter([[{"name": "First", "artists": ["Artist"]}]])
+
+        with self.assertRaisesRegex(SmokeFailure, "The library did not settle"):
+            state_carryover.wait_settled(self.admin, tracks=1)
+
+        self.assertEqual(self.requests[-1][0], self.AUDIO_PATH)
+        self.assert_timeouts_within_budget()
 
 
 class ExitStatusTests(unittest.TestCase):

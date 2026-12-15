@@ -61,6 +61,10 @@ FAVOURITES = {"before": "Carryover Before", "upgrade": "Carryover Upgrade", "res
 COOKIE = "JellySinLastfmAttempt"
 # The favourites and the seed track every server writes into the Public library.
 LIBRARY_TRACKS = len(FAVOURITES) + 1
+SETTLE_SECONDS = 120
+SETTLE_POLL_SECONDS = 0.5
+SETTLE_POLLS = int(SETTLE_SECONDS / SETTLE_POLL_SECONDS)
+REQUEST_TIMEOUT_SECONDS = 20  # Matches the default in Client.request.
 
 PREVIOUS_RELEASE_VERSION = "0.5.0"
 PREVIOUS_RELEASE_URL = (
@@ -187,14 +191,14 @@ def love(listener: Client, stand_in: StandInContainer, title: str, first: bool, 
                            f"{stand_in.lines('calls.log')[-5:]}; audio items: {listed}.") from error
 
 
-def audio_items(client: Client) -> list[dict[str, Any]]:
+def audio_items(client: Client, timeout: float = REQUEST_TIMEOUT_SECONDS) -> list[dict[str, Any]]:
     """The audio items the server lists, with their names and artists."""
-    return client.request("/Items?recursive=true&includeItemTypes=Audio&limit=50")["items"]
+    return client.request("/Items?recursive=true&includeItemTypes=Audio&limit=50", timeout=timeout)["items"]
 
 
-def scan_task(admin: Client) -> dict[str, Any]:
+def scan_task(admin: Client, timeout: float = REQUEST_TIMEOUT_SECONDS) -> dict[str, Any]:
     """The server's single library scan task."""
-    tasks = [task for task in admin.request("/ScheduledTasks") if task["key"] == "RefreshLibrary"]
+    tasks = [task for task in admin.request("/ScheduledTasks", timeout=timeout) if task["key"] == "RefreshLibrary"]
     require(len(tasks) == 1, "The server lists no single library scan task.")
     return tasks[0]
 
@@ -205,20 +209,38 @@ def wait_settled(admin: Client, tracks: int = LIBRARY_TRACKS) -> None:
     Every server start writes fresh fixture files under the same path, so the server rescans them at a moment of its own
     choosing; until a scan has finished, a title can briefly name two items, which the plugin's matcher leaves unresolved.
     """
-    before = (scan_task(admin).get("lastexecutionresult") or {}).get("endtimeutc")
-    admin.request("/Library/Refresh", "POST", expected=204)
+    deadline = time.monotonic() + SETTLE_SECONDS
     items: list[dict[str, Any]] = []
-    for _ in range(240):
-        task = scan_task(admin)
-        result = task.get("lastexecutionresult") or {}
-        # A request during a running scan cancels it and queues a new one; only a completed scan settles the library.
-        if task["state"] == "Idle" and result.get("endtimeutc") != before and result.get("status") == "Completed":
-            items = audio_items(admin)
-            names = [item["name"] for item in items]
-            if len(items) == tracks and len(set(names)) == tracks and all(item.get("artists") for item in items):
-                return
-        time.sleep(0.5)
-    raise SmokeFailure(f"The library did not settle on {tracks} distinct tracks with artists within 120 seconds: "
+
+    def remaining_seconds() -> float:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        return remaining
+
+    def request_timeout() -> float:
+        remaining = remaining_seconds()
+        return min(REQUEST_TIMEOUT_SECONDS, remaining)
+
+    try:
+        before = (scan_task(admin, timeout=request_timeout()).get("lastexecutionresult") or {}).get("endtimeutc")
+        admin.request("/Library/Refresh", "POST", expected=204, timeout=request_timeout())
+        for _ in range(SETTLE_POLLS):
+            task = scan_task(admin, timeout=request_timeout())
+            result = task.get("lastexecutionresult") or {}
+            # A request during a running scan cancels it and queues a new one; only a completed scan settles the library.
+            if task["state"] == "Idle" and result.get("endtimeutc") != before and result.get("status") == "Completed":
+                items = audio_items(admin, timeout=request_timeout())
+                names = [item["name"] for item in items]
+                if len(items) == tracks and len(set(names)) == tracks and all(item.get("artists") for item in items):
+                    remaining_seconds()
+                    return
+            time.sleep(min(SETTLE_POLL_SECONDS, remaining_seconds()))
+    except (SmokeFailure, TimeoutError):
+        if time.monotonic() < deadline:
+            raise
+
+    raise SmokeFailure(f"The library did not settle on {tracks} distinct tracks with artists within {SETTLE_SECONDS} seconds: "
                        f"{[(item['name'], item.get('artists')) for item in items]}.")
 
 
