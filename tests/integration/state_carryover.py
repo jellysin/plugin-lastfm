@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import io
 import json
 import secrets
@@ -267,7 +268,7 @@ def wait_settled(admin: Client, tracks: int = LIBRARY_TRACKS) -> None:
             if remaining <= 0:
                 break
             time.sleep(min(SETTLE_POLL_SECONDS, remaining))
-    except (SmokeFailure, TimeoutError) as error:
+    except (SmokeFailure, OSError, http.client.HTTPException) as error:
         if time.monotonic() < deadline:
             raise
         cause = error

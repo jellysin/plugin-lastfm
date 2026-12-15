@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import http.client
 import io
 import sys
 import tempfile
 import unittest
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -173,9 +175,9 @@ class WaitSettledTests(unittest.TestCase):
         deadline = self.started + state_carryover.SETTLE_SECONDS
         for path, started, timeout in self.requests:
             with self.subTest(path=path, started=started):
+                expected = min(state_carryover.REQUEST_TIMEOUT_SECONDS, deadline - started)
                 self.assertGreater(timeout, 0)
-                self.assertLessEqual(timeout, 20)
-                self.assertLessEqual(timeout, deadline - started)
+                self.assertAlmostEqual(timeout, expected, places=6)
 
     def test_waits_for_a_completed_scan_and_distinct_titles(self):
         self.scans = iter([self.RUNNING_SCAN, self.RUNNING_SCAN, self.COMPLETED_SCAN, self.COMPLETED_SCAN])
@@ -210,6 +212,9 @@ class WaitSettledTests(unittest.TestCase):
             state_carryover.wait_settled(self.admin, tracks=1)
 
         self.assertEqual(self.requests[-1][0], self.AUDIO_PATH)
+        deadline = self.started + state_carryover.SETTLE_SECONDS
+        self.assertGreater(deadline - self.requests[0][1], state_carryover.REQUEST_TIMEOUT_SECONDS)
+        self.assertLess(deadline - self.requests[-1][1], state_carryover.REQUEST_TIMEOUT_SECONDS)
         self.assert_timeouts_within_budget()
 
     def test_accepts_tracks_first_observed_after_the_deadline(self):
@@ -224,9 +229,29 @@ class WaitSettledTests(unittest.TestCase):
         self.assert_timeouts_within_budget()
 
     def test_chains_request_failure_after_the_deadline(self):
+        self.assert_chained_audio_failure(SmokeFailure("GET /Items returned HTTP 503."))
+
+    def test_chains_incomplete_read_after_the_deadline(self):
+        self.assert_chained_audio_failure(http.client.IncompleteRead(b""))
+
+    def test_chains_url_error_after_the_deadline(self):
+        self.assert_chained_audio_failure(urllib.error.URLError("Connection closed"))
+
+    def test_preserves_incomplete_read_before_the_deadline(self):
+        self.scans = iter([self.RUNNING_SCAN, self.COMPLETED_SCAN])
+        self.audio_failure = http.client.IncompleteRead(b"")
+
+        with self.assertRaises(http.client.IncompleteRead) as caught:
+            state_carryover.wait_settled(self.admin, tracks=1)
+
+        self.assertIs(caught.exception, self.audio_failure)
+        self.assertEqual(self.requests[-1][0], self.AUDIO_PATH)
+        self.assertLess(self.now - self.started, state_carryover.SETTLE_SECONDS)
+
+    def assert_chained_audio_failure(self, error):
         self.request_seconds = 19
         self.scans = iter([self.RUNNING_SCAN] * 4 + [self.COMPLETED_SCAN])
-        self.audio_failure = SmokeFailure("GET /Items returned HTTP 503.")
+        self.audio_failure = error
 
         with self.assertRaisesRegex(SmokeFailure, "The library did not settle") as caught:
             state_carryover.wait_settled(self.admin, tracks=1)
