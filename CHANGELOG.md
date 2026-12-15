@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.6.0](https://github.com/jellysin/plugin-lastfm/compare/v0.5.0...v0.6.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* raise the Jellyfin floor to 12.4 ([#335](https://github.com/jellysin/plugin-lastfm/issues/335))
+* remove the plugin's anonymous Quick Connect status endpoint ([#210](https://github.com/jellysin/plugin-lastfm/issues/210))
+
+### Features
+
+* raise the Jellyfin floor to 12.4 ([#335](https://github.com/jellysin/plugin-lastfm/issues/335)) ([f4a0141](https://github.com/jellysin/plugin-lastfm/commit/f4a0141db1f1887bff7a17a21620b0c14e78cdeb))
+* **web:** add a Last.fm row to the Jellyfin user settings ([#204](https://github.com/jellysin/plugin-lastfm/issues/204)) ([5729ae8](https://github.com/jellysin/plugin-lastfm/commit/5729ae888c16819bfc0c21c89a04ef673902967f)), closes [#197](https://github.com/jellysin/plugin-lastfm/issues/197)
+* **web:** open the Last.fm page inside the Jellyfin web client ([#206](https://github.com/jellysin/plugin-lastfm/issues/206)) ([73abaac](https://github.com/jellysin/plugin-lastfm/commit/73abaac9beec439eeda3166db0254a7c2d9602d7))
+
+
+### Bug Fixes
+
+* **ci:** accept a patch pin of the scanners Python line ([#337](https://github.com/jellysin/plugin-lastfm/issues/337)) ([971f415](https://github.com/jellysin/plugin-lastfm/commit/971f415335f67ada1c3114be543092c91f77f4c5))
+* **ci:** set up Python 3.14 for the scanners job ([#307](https://github.com/jellysin/plugin-lastfm/issues/307)) ([a40bcd9](https://github.com/jellysin/plugin-lastfm/commit/a40bcd981b9d38fb0937765a8288f8655b210c74))
+* **deps:** override minimatch to 11.0.3 for GHSA-g3hv-75wg-m249 ([#247](https://github.com/jellysin/plugin-lastfm/issues/247)) ([7a77e49](https://github.com/jellysin/plugin-lastfm/commit/7a77e492c598f144b7063d0da530ce1d8aa187b3))
+* **deps:** update cross-spawn to 7.1.2 ([#326](https://github.com/jellysin/plugin-lastfm/issues/326)) ([eb0b062](https://github.com/jellysin/plugin-lastfm/commit/eb0b06215ccce16216f62b0c0aed823a56bfa010))
+* **renovate:** keep the documented analyzer link an exact pin ([#334](https://github.com/jellysin/plugin-lastfm/issues/334)) ([39f5d85](https://github.com/jellysin/plugin-lastfm/commit/39f5d85af7fcca4c06633254219f9a9b39aeec4f))
+* **web:** keep the in-client Last.fm view below Jellyfin's header ([#214](https://github.com/jellysin/plugin-lastfm/issues/214)) ([292f5e2](https://github.com/jellysin/plugin-lastfm/commit/292f5e2474f567142a2048c255b41363a9873161))
+* **web:** open the Last.fm view below Jellyfin's header after the sign-in return ([#219](https://github.com/jellysin/plugin-lastfm/issues/219)) ([ae63934](https://github.com/jellysin/plugin-lastfm/commit/ae6393475f5f6e6a005de350ed34c2d24767e9c5)), closes [#218](https://github.com/jellysin/plugin-lastfm/issues/218)
+
+
+### Performance Improvements
+
+* cut the local gate below three minutes ([#205](https://github.com/jellysin/plugin-lastfm/issues/205)) ([a3d9146](https://github.com/jellysin/plugin-lastfm/commit/a3d9146479579f99421db06ce869eac267770796))
+
+
+### Code Refactoring
+
+* remove the plugin's anonymous Quick Connect status endpoint ([#210](https://github.com/jellysin/plugin-lastfm/issues/210)) ([4fd26c7](https://github.com/jellysin/plugin-lastfm/commit/4fd26c794eca95542259b0673ba584988b23925c)), closes [#197](https://github.com/jellysin/plugin-lastfm/issues/197)
+
 ## [0.5.0](https://github.com/jellysin/plugin-lastfm/compare/v0.4.0...v0.5.0) (2026-10-19)
 
 
