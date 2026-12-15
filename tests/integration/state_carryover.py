@@ -203,6 +203,45 @@ def scan_task(admin: Client, timeout: float = REQUEST_TIMEOUT_SECONDS) -> dict[s
     return tasks[0]
 
 
+def settle_request_timeout(deadline: float) -> float:
+    return min(REQUEST_TIMEOUT_SECONDS, deadline - time.monotonic())
+
+
+def start_scan(admin: Client, deadline: float) -> dict[str, Any] | None:
+    """Returns the scan task before requesting a refresh, or None if the budget runs out."""
+    remaining = settle_request_timeout(deadline)
+    if remaining <= 0:
+        return None
+    previous = scan_task(admin, timeout=remaining)
+    remaining = settle_request_timeout(deadline)
+    if remaining <= 0:
+        return None
+    admin.request("/Library/Refresh", "POST", expected=204, timeout=remaining)
+    return previous
+
+
+def poll_settle(
+    admin: Client, before: str | None, tracks: int, deadline: float,
+) -> tuple[list[dict[str, Any]] | None, bool] | None:
+    """Returns observed items and whether they match, or None when the budget expires before a request."""
+    remaining = settle_request_timeout(deadline)
+    if remaining <= 0:
+        return None
+    task = scan_task(admin, timeout=remaining)
+    result = task.get("lastexecutionresult") or {}
+    # Refresh can cancel a running scan and queue another, so wait for a new completed scan.
+    completed = task["state"] == "Idle" and result.get("endtimeutc") != before and result.get("status") == "Completed"
+    if not completed:
+        return None, False
+    remaining = settle_request_timeout(deadline)
+    if remaining <= 0:
+        return None
+    items = audio_items(admin, timeout=remaining)
+    names = [item["name"] for item in items]
+    settled = len(items) == tracks and len(set(names)) == tracks and all(item.get("artists") for item in items)
+    return items, settled
+
+
 def wait_settled(admin: Client, tracks: int = LIBRARY_TRACKS) -> None:
     """Scans the library and waits until that scan ended and each fixture title names exactly one item with an artist.
 
@@ -211,45 +250,23 @@ def wait_settled(admin: Client, tracks: int = LIBRARY_TRACKS) -> None:
     """
     deadline = time.monotonic() + SETTLE_SECONDS
     items: list[dict[str, Any]] = []
-
-    def request_timeout() -> float:
-        return min(REQUEST_TIMEOUT_SECONDS, deadline - time.monotonic())
-
-    def start_scan() -> dict[str, Any] | None:
-        remaining = request_timeout()
-        if remaining <= 0:
-            return None
-        previous = scan_task(admin, timeout=remaining)
-        remaining = request_timeout()
-        if remaining <= 0:
-            return None
-        admin.request("/Library/Refresh", "POST", expected=204, timeout=remaining)
-        return previous
-
     cause = None
     try:
-        previous = start_scan()
-        if previous is not None:
-            before = (previous.get("lastexecutionresult") or {}).get("endtimeutc")
-            for _ in range(SETTLE_POLLS):
-                remaining = request_timeout()
-                if remaining <= 0:
-                    break
-                task = scan_task(admin, timeout=remaining)
-                result = task.get("lastexecutionresult") or {}
-                # Refresh can cancel a running scan and queue another, so wait for a new completed scan.
-                if task["state"] == "Idle" and result.get("endtimeutc") != before and result.get("status") == "Completed":
-                    remaining = request_timeout()
-                    if remaining <= 0:
-                        break
-                    items = audio_items(admin, timeout=remaining)
-                    names = [item["name"] for item in items]
-                    if len(items) == tracks and len(set(names)) == tracks and all(item.get("artists") for item in items):
-                        return
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                time.sleep(min(SETTLE_POLL_SECONDS, remaining))
+        previous = start_scan(admin, deadline)
+        before = ((previous or {}).get("lastexecutionresult") or {}).get("endtimeutc")
+        for _ in range(SETTLE_POLLS if previous is not None else 0):
+            observation = poll_settle(admin, before, tracks, deadline)
+            if observation is None:
+                break
+            observed, settled = observation
+            if settled:
+                return
+            if observed is not None:
+                items = observed
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(SETTLE_POLL_SECONDS, remaining))
     except (SmokeFailure, TimeoutError) as error:
         if time.monotonic() < deadline:
             raise
@@ -410,6 +427,11 @@ def restore(servers: Servers, source: DockerHost, image: str, password: str, kee
     servers.stop(host)
 
 
+def record_step(report: dict[str, Any] | None, step: str) -> None:
+    if report is not None:
+        report.setdefault("steps", []).append(step)
+
+
 def run(
     plugin: Path,
     floor: str,
@@ -440,22 +462,19 @@ def run(
         try:
             servers.stand_in.start()
             connected = connect_on_floor(servers, floor, password, plugin=floor_plugin)
-            if report is not None:
-                report.setdefault("steps", []).append("connect")
+            record_step(report, "connect")
             upgraded = upgrade(servers, connected, newest, password, plugin=plugin)
+            record_step(report, "upgrade")
             if report is not None:
-                report.setdefault("steps", []).append("upgrade")
                 report["versions"] = {
                     "server": {"floor": connected.version, "upgraded": upgraded.version},
                     "plugin": {"floor": connected.plugin_version, "upgraded": upgraded.plugin_version},
                 }
             servers.stop(upgraded)
             restore(servers, upgraded, newest, password, keep_keys=True, plant=plant)
-            if report is not None:
-                report.setdefault("steps", []).append("restore")
+            record_step(report, "restore")
             restore(servers, upgraded, newest, password, keep_keys=False)
-            if report is not None:
-                report.setdefault("steps", []).append("keyless")
+            record_step(report, "keyless")
             require(servers.stand_in.session not in "".join(servers.stand_in.lines("calls.log")),
                     "The stand-in record holds the session key.")
         except BaseException:
