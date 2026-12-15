@@ -145,10 +145,12 @@ sent to Last.fm or reverse changes applied to Jellyfin. Last.fm authorization ca
 be revoked separately in its application settings.
 
 Removing the plugin in Jellyfin does not remove this data: the plugin has no step
-that runs at removal. `tests/integration/removal_leftovers.py` checks this; it was run
-on 2026-10-17 against the Jellyfin 12.2.0 image
-(`sha256:357724bf0ae27a672c7cbaa899db2d9abeb13dbd8657ccce750258a4c059d037`) and the
-12.0.0 image (`sha256:baba630419915985442f315f08b0cf46d9f4c8a0cc4bd38e94a6d35751dd5ef5`),
+that runs at removal. `tests/integration/removal_leftovers.py` checks this on the
+12.4 floor in CI (Jellyfin 12.0 to 12.3 servers are no longer supported); it was
+first run on 2026-10-17 against the then-pinned Jellyfin 12.2 image
+(`sha256:357724bf0ae27a672c7cbaa899db2d9abeb13dbd8657ccce750258a4c059d037`) and
+the earlier 12.0 floor image
+(`sha256:baba630419915985442f315f08b0cf46d9f4c8a0cc4bd38e94a6d35751dd5ef5`),
 each once with a build of `012395a` copied into the plugin folder by hand and once
 with the same build packaged as version 0.1.0.0 and installed from a local Plugin
 Repository. Each run connected an
@@ -175,9 +177,10 @@ every release. To move from a canary to a release:
    folder. Connected accounts stay connected; nobody needs to reconnect.
 4. Do not copy a canary into the plugin folder again while the release is installed.
 
-Checked on 2026-10-17 by `tests/integration/catalog_over_canary.py` with the pinned
-Jellyfin 12.0.0 (`jellyfin/jellyfin:12.0@sha256:baba6304…`) and 12.2.0
-(`jellyfin/jellyfin:12.2@sha256:357724bf…`) images. A canary-shaped build 0.0.5.0
+CI repeats `tests/integration/catalog_over_canary.py` on the 12.4 floor; it was
+first checked on 2026-10-17 with the then-pinned Jellyfin 12.0
+(`sha256:baba6304…`) and 12.2 (`sha256:357724bf…`) images, before the floor moved
+to 12.4. A canary-shaped build 0.0.5.0
 sat in the hand-made folder `JellySin.Lastfm`, and a release-shaped 0.1.0.0 package
 came from a local repository. Both servers behaved the same:
 
