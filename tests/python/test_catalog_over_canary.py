@@ -7,8 +7,10 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "integration"))
+import catalog_over_canary  # noqa: E402
 from catalog_over_canary import CANARY_FOLDER, DESCRIPTOR, RELEASE_VERSION, judge_listing, write_repository  # noqa: E402
 from smoke import SmokeFailure  # noqa: E402
 
@@ -51,6 +53,50 @@ class JudgeListingTests(unittest.TestCase):
         for plugins in ([RELEASE, canary], [canary], [{**RELEASE, "status": "Restart"}], []):
             with self.subTest(plugins), self.assertRaisesRegex(SmokeFailure, "not the release alone"):
                 judge_listing({"plugins": plugins, "folders": {}})
+
+
+class RunOrderTests(unittest.TestCase):
+    def setUp(self):
+        self.host = mock.Mock(image="fixture-image", version="12.4")
+        self.host.name = "fixture-host"
+        self.stand_in = mock.Mock()
+        self.report = {}
+        self.steps = mock.Mock()
+        for step in ("connect", "snapshot", "install", "restart", "wait_settled", "judge", "docker"):
+            self.enterContext(mock.patch.object(catalog_over_canary, step, getattr(self.steps, step)))
+        self.steps.restart.return_value = mock.sentinel.restarted_admin
+
+    def assert_restart_order(self):
+        admin = mock.sentinel.restarted_admin
+        self.steps.wait_settled.assert_called_once_with(admin, tracks=catalog_over_canary.LIBRARY_TRACKS)
+        self.steps.assert_has_calls([
+            mock.call.restart(self.host, mock.ANY),
+            mock.call.snapshot(self.host, admin),
+            mock.call.wait_settled(admin, tracks=catalog_over_canary.LIBRARY_TRACKS),
+            mock.call.judge(self.report, self.stand_in, self.host, mock.ANY),
+        ])
+
+    def test_waits_with_restarted_admin_before_judging(self):
+        catalog_over_canary.run(self.host, self.stand_in, plant=None, report=self.report)
+
+        self.assert_restart_order()
+        self.assertIs(self.report["passed"], True)
+
+    def test_settle_failure_prevents_judgement_and_pass(self):
+        self.steps.wait_settled.side_effect = SmokeFailure("The library did not settle.")
+
+        with self.assertRaisesRegex(SmokeFailure, "library did not settle"):
+            catalog_over_canary.run(self.host, self.stand_in, plant=None, report=self.report)
+
+        self.steps.judge.assert_not_called()
+        self.assertIs(self.report["after-restart"], self.steps.snapshot.return_value)
+        self.assertNotIn("passed", self.report)
+
+    def test_keys_plant_still_waits_before_judging(self):
+        catalog_over_canary.run(self.host, self.stand_in, plant="keys", report=self.report)
+
+        self.steps.docker.assert_called_once()
+        self.assert_restart_order()
 
 
 if __name__ == "__main__":

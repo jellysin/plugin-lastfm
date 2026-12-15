@@ -49,7 +49,7 @@ from smoke import (
     require,
     setup_server,
 )
-from state_carryover import approve, love, require_connected, signed_in
+from state_carryover import approve, love, require_connected, signed_in, wait_settled
 
 DESCRIPTOR = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
 # The folder a canary is copied into; the same name the other checks mount the plugin under.
@@ -230,7 +230,9 @@ def run(host: DockerHost, stand_in: StandInContainer, plant: str | None, report:
     report["installed"] = snapshot(host, admin)
     if plant == "keys":
         docker("exec", host.name, "sh", "-c", "find /config -type d -path '*/jellysin-lastfm/keys' -exec rm -r {} +")
-    report["after-restart"] = snapshot(host, restart(host, password))
+    admin = restart(host, password)
+    report["after-restart"] = snapshot(host, admin)
+    wait_settled(admin, tracks=LIBRARY_TRACKS)
     judge(report, stand_in, host, password)
     report["passed"] = True
 
