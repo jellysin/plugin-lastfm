@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import http.client
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -228,37 +229,53 @@ class WaitSettledTests(unittest.TestCase):
         self.assertGreater(self.now - self.started, state_carryover.SETTLE_SECONDS)
         self.assert_timeouts_within_budget()
 
-    def test_chains_request_failure_after_the_deadline(self):
-        self.assert_chained_audio_failure(SmokeFailure("GET /Items returned HTTP 503."))
+    def test_settle_request_errors_match_reviewed_raise_sites(self):
+        """Keep the allowlist aligned with the reviewed Client.request and scan_task raise sites."""
+        self.assertCountEqual(state_carryover.SETTLE_REQUEST_ERRORS, (
+            SmokeFailure, OSError, http.client.HTTPException,
+            json.JSONDecodeError, UnicodeDecodeError, RecursionError,
+        ))
 
-    def test_chains_incomplete_read_after_the_deadline(self):
-        self.assert_chained_audio_failure(http.client.IncompleteRead(b""))
+    def test_request_failures_follow_the_settle_deadline(self):
+        """Check failure identity before the deadline and chaining after it."""
+        for after_deadline in (False, True):
+            for error in (
+                SmokeFailure("GET /Items returned HTTP 503."),
+                urllib.error.URLError("Connection closed"),
+                http.client.IncompleteRead(b""),
+                json.JSONDecodeError("Expecting property name", "{", 1),
+                UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+                RecursionError("JSON decoder exceeded its nesting limit"),
+            ):
+                with self.subTest(error=type(error).__name__, after_deadline=after_deadline):
+                    self.assert_audio_failure(error, after_deadline=after_deadline, chained=after_deadline)
 
-    def test_chains_url_error_after_the_deadline(self):
-        self.assert_chained_audio_failure(urllib.error.URLError("Connection closed"))
+        for error in (KeyError("items"), TypeError("wrong shape"), AttributeError("get"), ValueError("bad value")):
+            with self.subTest(error=type(error).__name__, after_deadline=True):
+                self.assert_audio_failure(error, after_deadline=True, chained=False)
 
-    def test_preserves_incomplete_read_before_the_deadline(self):
-        self.scans = iter([self.RUNNING_SCAN, self.COMPLETED_SCAN])
-        self.audio_failure = http.client.IncompleteRead(b"")
-
-        with self.assertRaises(http.client.IncompleteRead) as caught:
-            state_carryover.wait_settled(self.admin, tracks=1)
-
-        self.assertIs(caught.exception, self.audio_failure)
-        self.assertEqual(self.requests[-1][0], self.AUDIO_PATH)
-        self.assertLess(self.now - self.started, state_carryover.SETTLE_SECONDS)
-
-    def assert_chained_audio_failure(self, error):
-        self.request_seconds = 19
-        self.scans = iter([self.RUNNING_SCAN] * 4 + [self.COMPLETED_SCAN])
+    def assert_audio_failure(self, error, *, after_deadline, chained):
+        """Raise from the audio request and verify its timing, timeout and observed error."""
+        self.now = self.started
+        self.requests.clear()
+        self.request_seconds = 19 if after_deadline else 1
+        running_scans = 4 if after_deadline else 1
+        self.scans = iter([self.RUNNING_SCAN] * running_scans + [self.COMPLETED_SCAN])
         self.audio_failure = error
 
-        with self.assertRaisesRegex(SmokeFailure, "The library did not settle") as caught:
-            state_carryover.wait_settled(self.admin, tracks=1)
-
-        self.assertIs(caught.exception.__cause__, self.audio_failure)
+        if chained:
+            with self.assertRaisesRegex(SmokeFailure, "The library did not settle") as caught:
+                state_carryover.wait_settled(self.admin, tracks=1)
+            self.assertIs(caught.exception.__cause__, error)
+        else:
+            with self.assertRaises(type(error)) as caught:
+                state_carryover.wait_settled(self.admin, tracks=1)
+            self.assertIs(caught.exception, error)
         self.assertEqual(self.requests[-1][0], self.AUDIO_PATH)
-        self.assertGreater(self.now - self.started, state_carryover.SETTLE_SECONDS)
+        if after_deadline:
+            self.assertGreater(self.now - self.started, state_carryover.SETTLE_SECONDS)
+        else:
+            self.assertLess(self.now - self.started, state_carryover.SETTLE_SECONDS)
         self.assert_timeouts_within_budget()
 
 
