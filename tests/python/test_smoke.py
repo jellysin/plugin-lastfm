@@ -235,6 +235,31 @@ class RequestFailureTests(unittest.TestCase):
             self.assertEqual(self.client.request(self.PATH), {})
 
 
+class BestEffortTests(unittest.TestCase):
+    def test_broken_stderr_does_not_escape(self):
+        """An unwritable diagnostic stream leaves the evidence failure suppressed."""
+        step = Mock(side_effect=OSError("synthetic evidence detail"))
+        stderr = Mock()
+        stderr.write.side_effect = BrokenPipeError
+        with contextlib.redirect_stderr(stderr):
+            self.assertIsNone(smoke.best_effort(step, "evidence collection"))
+        step.assert_called_once_with()
+        stderr.write.assert_called_once()
+
+    def test_stderr_receives_only_the_exception_type(self):
+        """Write one line and keep the planted secret out of the diagnostic."""
+        step = Mock(side_effect=OSError("planted-secret-value"))
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            smoke.best_effort(step, "evidence collection")
+        self.assertEqual(stderr.getvalue(), "evidence collection failed: OSError\n")
+
+    def test_keyboard_interrupt_from_evidence_propagates(self):
+        """Process-control exceptions from the evidence step still reach the caller."""
+        step = Mock(side_effect=KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            smoke.best_effort(step, "evidence collection")
+
+
 class RequestFailureHandlerTests(unittest.TestCase):
     MESSAGE = "GET /System/Info/Public failed with OverflowError."
 
@@ -456,6 +481,21 @@ class RequestFailureHandlerTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, self.MESSAGE)
         self.assert_programming_error_escapes(script)
 
+    def test_library_load_preserves_request_failure_when_evidence_and_stderr_fail(self):
+        """The caller receives the same smoke failure when collection and reporting fail."""
+        failure = self.client_module.SmokeFailure(self.MESSAGE)
+        keep = Mock(side_effect=OSError("synthetic evidence detail"))
+        main = self.patch_main("library_load", ("--plugin", self.plugin, "--report", self.report),
+                               DockerHost=Mock(return_value=self.host), StandInContainer=Mock(),
+                               keep=keep, exercise=Mock(side_effect=failure))
+        stderr = Mock()
+        stderr.write.side_effect = BrokenPipeError
+        with contextlib.redirect_stderr(stderr), self.assertRaises(self.client_module.SmokeFailure) as caught:
+            main()
+        self.assertIs(caught.exception, failure)
+        keep.assert_called_once_with(self.host, ANY, self.report)
+        stderr.write.assert_called_once()
+
     def test_native_userdata_captures_host_log_for_request_failure(self):
         """The userdata main saves evidence for a failed startup request and still cleans up."""
         main = self.patch_main("native_userdata", ("--plugin", self.plugin, "--probe", self.plugin),
@@ -497,6 +537,24 @@ class RequestFailureHandlerTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 1)
         self.assertIn(f"Native userdata probe failed: {self.MESSAGE}", self.errors.getvalue())
         self.assert_programming_error_escapes(script)
+
+    def test_native_userdata_preserves_request_failure_when_evidence_and_stderr_fail(self):
+        """The caller receives the same smoke failure when the log and stderr writes fail."""
+        failure = self.client_module.SmokeFailure(self.MESSAGE)
+        main = self.patch_main("native_userdata", ("--plugin", self.plugin, "--probe", self.plugin),
+                               DockerHost=Mock(return_value=self.host), StandInContainer=Mock(), ROOT=self.directory,
+                               docker=Mock(return_value="fixture log"), run=Mock(side_effect=failure))
+        stderr = Mock()
+        stderr.write.side_effect = BrokenPipeError
+        with (
+            patch.object(Path, "write_text", side_effect=PermissionError) as write,
+            contextlib.redirect_stderr(stderr),
+            self.assertRaises(self.client_module.SmokeFailure) as caught,
+        ):
+            main()
+        self.assertIs(caught.exception, failure)
+        write.assert_called_once_with("fixture log", encoding="utf-8")
+        stderr.write.assert_called_once()
 
 
 class ServerChoiceTests(unittest.TestCase):

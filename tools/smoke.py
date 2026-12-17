@@ -19,6 +19,7 @@ import re
 import secrets
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -28,6 +29,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import wave
+from collections.abc import Callable
 
 
 PLUGIN_ID = "2034650d-a290-4a16-b195-89fb44cfb932"
@@ -49,6 +51,15 @@ NOT_CONNECTED = "urn:jellysin:lastfm:not-connected"
 
 class SmokeFailure(RuntimeError):
     """An assertion failure containing no server response or credentials."""
+
+
+def best_effort(step: Callable[[], object], label: str) -> None:
+    """Run an evidence step whose failure must never replace the failure being reported."""
+    try:
+        step()
+    except Exception as error:
+        with contextlib.suppress(Exception):
+            print(f"{label} failed: {type(error).__name__}", file=sys.stderr, flush=True)
 
 
 def require(condition: Any, description: str) -> None:

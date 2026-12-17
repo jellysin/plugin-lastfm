@@ -21,6 +21,7 @@ from smoke import (  # noqa: E402
     SmokeFailure,
     add_library,
     add_server_options,
+    best_effort,
     chosen_image,
     docker,
     fixture_music,
@@ -544,12 +545,12 @@ def main() -> int:
         return 0
     except SmokeFailure:
         if host.started:
-            try:
-                (ROOT / "build" / "native-probe-host.log").write_text(
-                    docker("logs", "--tail", "1000", host.name), encoding="utf-8"
-                )
-            except Exception as error:
-                print(f"evidence collection failed: {type(error).__name__}", file=sys.stderr, flush=True)
+            best_effort(
+                lambda: (ROOT / "build" / "native-probe-host.log").write_text(
+                    docker("logs", "--tail", "1000", host.name), encoding="utf-8",
+                ),
+                "evidence collection",
+            )
         raise
     finally:
         try:

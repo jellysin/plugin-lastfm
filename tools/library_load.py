@@ -16,7 +16,6 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import struct
@@ -28,7 +27,20 @@ import wave
 
 import scrobble_delivery
 from page_check import StandInContainer
-from smoke import Client, DockerHost, PREFIX, SmokeFailure, add_library, add_server_options, chosen_image, create_user, plugin_settings, require, setup_server
+from smoke import (
+    PREFIX,
+    Client,
+    DockerHost,
+    SmokeFailure,
+    add_library,
+    add_server_options,
+    best_effort,
+    chosen_image,
+    create_user,
+    plugin_settings,
+    require,
+    setup_server,
+)
 
 P95_BUDGET_MILLISECONDS = 1000
 # Each load client runs at least MIN_REQUESTS requests and keeps going until the delivery check ends, at most MAX_REQUESTS.
@@ -194,10 +206,7 @@ def main() -> int:
             print("Real-library search and concurrent playback HTTP budgets and scrobble delivery passed.", flush=True)
             return 0
         except SmokeFailure:
-            try:
-                keep(host, stand_in, args.report)
-            except Exception as error:
-                print(f"evidence collection failed: {type(error).__name__}", file=sys.stderr, flush=True)
+            best_effort(lambda: keep(host, stand_in, args.report), "evidence collection")
             raise
         finally:
             try:
