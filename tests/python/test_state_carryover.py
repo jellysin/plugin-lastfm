@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import http.client
 import io
 import json
 import sys
 import tempfile
 import unittest
-import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -229,29 +227,23 @@ class WaitSettledTests(unittest.TestCase):
         self.assertGreater(self.now - self.started, state_carryover.SETTLE_SECONDS)
         self.assert_timeouts_within_budget()
 
-    def test_settle_request_errors_match_reviewed_raise_sites(self):
-        """Keep the allowlist aligned with the reviewed Client.request and scan_task raise sites."""
-        self.assertCountEqual(state_carryover.SETTLE_REQUEST_ERRORS, (
-            SmokeFailure, OSError, http.client.HTTPException,
-            json.JSONDecodeError, UnicodeDecodeError, RecursionError,
-        ))
-
     def test_request_failures_follow_the_settle_deadline(self):
-        """Check failure identity before the deadline and chaining after it."""
+        """Keep a request failure intact before the deadline and chain it afterward."""
         for after_deadline in (False, True):
-            for error in (
-                SmokeFailure("GET /Items returned HTTP 503."),
-                urllib.error.URLError("Connection closed"),
-                http.client.IncompleteRead(b""),
-                json.JSONDecodeError("Expecting property name", "{", 1),
-                UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
-                RecursionError("JSON decoder exceeded its nesting limit"),
+            for detail in (
+                "returned HTTP 503; expected (200,)",
+                "failed with ValueError",
+                "failed with UnicodeEncodeError",
+                "failed with OverflowError",
             ):
-                with self.subTest(error=type(error).__name__, after_deadline=after_deadline):
+                error = SmokeFailure(f"GET /Items {detail}.")
+                with self.subTest(detail=detail, after_deadline=after_deadline):
                     self.assert_audio_failure(error, after_deadline=after_deadline, chained=after_deadline)
 
-        for error in (KeyError("items"), TypeError("wrong shape"), AttributeError("get"), ValueError("bad value")):
-            with self.subTest(error=type(error).__name__, after_deadline=True):
+    def test_programming_errors_escape_after_the_deadline(self):
+        """Keep errors outside the request boundary visible after settling runs out of time."""
+        for error in (KeyError("items"), TypeError("wrong shape"), AttributeError("get"), OSError("outside the client")):
+            with self.subTest(error=type(error).__name__):
                 self.assert_audio_failure(error, after_deadline=True, chained=False)
 
     def assert_audio_failure(self, error, *, after_deadline, chained):
@@ -280,6 +272,30 @@ class WaitSettledTests(unittest.TestCase):
 
 
 class ExitStatusTests(unittest.TestCase):
+    def test_request_failure_is_written_to_the_report(self):
+        """Record an unreadable response and let a request construction error escape."""
+        body = None
+
+        def request(*_args, **_kwargs):
+            """Issue a request through the planted response."""
+            state_carryover.Client("https://jellyfin.invalid").request("/Items", body=body)
+
+        response = mock.MagicMock()
+        response.read.side_effect = OverflowError("synthetic chunk failure")
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(state_carryover, "run", side_effect=request), \
+                mock.patch.object(urllib.request, "urlopen", return_value=response), \
+                contextlib.redirect_stderr(io.StringIO()):
+            plugin = Path(directory) / "plugin.dll"
+            plugin.write_bytes(b"dll")
+            report = Path(directory) / "report.json"
+            args = ["--plugin", str(plugin), "--report", str(report)]
+            self.assertEqual(state_carryover.main(args), 1)
+            self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["failure"], "GET /Items failed with OverflowError.")
+            body = object()
+            with self.assertRaises(TypeError):
+                state_carryover.main(args)
+
     def test_failure_after_pass_flag_exits_one(self):
         """A failure after a step recorded a pass still exits with status 1."""
         def passes_then_fails(*_args, report, **_kwargs):

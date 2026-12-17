@@ -74,6 +74,26 @@ def lower_keys(value: Any) -> Any:
     return json.loads(json.dumps(value), object_hook=lambda entries: {key.lower(): item for key, item in entries.items()})
 
 
+def _receive_response(
+    request: urllib.request.Request, display_path: str, expected: int | tuple[int, ...], raw: bool, timeout: float,
+) -> Any:
+    """Send the validated request and read, check and decode its bounded response."""
+    try:
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected, python_urlopen_rule-urllib-urlopen
+        response = urllib.request.urlopen(request, timeout=timeout)  # nosec B310  # noqa: S310 - caller checks scheme
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        payload = response.read(MAX_RESPONSE + 1)
+        status, incoming = response.status, dict(response.headers)
+    require(len(payload) <= MAX_RESPONSE, "HTTP response exceeded the smoke-test bound.")
+    allowed = (expected,) if isinstance(expected, int) else expected
+    require(status in allowed, f"{request.method} {display_path} returned HTTP {status}; expected {allowed}.")
+    if raw:
+        return payload, {key.lower(): value for key, value in incoming.items()}, status
+    return lower_keys(json.loads(payload)) if payload else None
+
+
 class Client:
     def __init__(self, origin: str, base_path: str = "", token: str = "") -> None:
         self.origin = origin
@@ -104,23 +124,12 @@ class Client:
             url, data=data, headers=outgoing, method=method
         )
         try:
-            # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected, python_urlopen_rule-urllib-urlopen
-            response = urllib.request.urlopen(  # nosec B310  # noqa: S310 - URL scheme checked above
-                request, timeout=timeout
-            )
-        except urllib.error.HTTPError as error:
-            response = error
-        except (OSError, http.client.HTTPException) as error:
+            return _receive_response(request, display_path, expected, raw, timeout)
+        except SmokeFailure:
+            raise
+        except Exception as error:
+            # Library exceptions can include the authenticated URL or response payload.
             raise SmokeFailure(f"{method} {display_path} failed with {type(error).__name__}.") from None
-        with response:
-            payload = response.read(MAX_RESPONSE + 1)
-            status, incoming = response.status, dict(response.headers)
-        require(len(payload) <= MAX_RESPONSE, "HTTP response exceeded the smoke-test bound.")
-        allowed = (expected,) if isinstance(expected, int) else expected
-        require(status in allowed, f"{method} {display_path} returned HTTP {status}; expected {allowed}.")
-        if raw:
-            return payload, {key.lower(): value for key, value in incoming.items()}, status
-        return lower_keys(json.loads(payload)) if payload else None
 
     def authenticate(self, username: str, password: str) -> dict[str, Any]:
         result = self.request("/Users/AuthenticateByName", "POST", {"Username": username, "Pw": password})

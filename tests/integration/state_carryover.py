@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import http.client
 import io
 import json
 import secrets
@@ -66,15 +65,6 @@ SETTLE_SECONDS = 120
 SETTLE_POLL_SECONDS = 0.5
 SETTLE_POLLS = int(SETTLE_SECONDS / SETTLE_POLL_SECONDS)
 REQUEST_TIMEOUT_SECONDS = 20  # Matches the default in Client.request.
-# Request failures from smoke.Client.request and the scan-task assertion, including JSON nesting limits.
-SETTLE_REQUEST_ERRORS = (
-    SmokeFailure,
-    OSError,
-    http.client.HTTPException,
-    json.JSONDecodeError,
-    UnicodeDecodeError,
-    RecursionError,
-)
 
 PREVIOUS_RELEASE_VERSION = "0.5.0"
 PREVIOUS_RELEASE_URL = (
@@ -277,7 +267,7 @@ def wait_settled(admin: Client, tracks: int = LIBRARY_TRACKS) -> None:
             if remaining <= 0:
                 break
             time.sleep(min(SETTLE_POLL_SECONDS, remaining))
-    except SETTLE_REQUEST_ERRORS as error:
+    except SmokeFailure as error:
         if time.monotonic() < deadline:
             raise
         cause = error

@@ -3,14 +3,20 @@
 import argparse
 import contextlib
 import copy
+import http.client
 import http.server
+import importlib
 import io
 import json
 import re
+import runpy
+import sys
+import tempfile
 import threading
+import traceback
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, MagicMock, Mock, patch
 
 from tools import smoke
 from tools.smoke import DEFAULT_SERVER, IMAGES, SmokeFailure, add_server_options, chosen_image, remove_container, require_release
@@ -117,6 +123,325 @@ class AnswerTests(unittest.TestCase):
             with self.assertRaises(SmokeFailure):
                 client.request("/System/Info")
             mock_urlopen.assert_not_called()
+
+
+class RequestFailureTests(unittest.TestCase):
+    ORIGIN = "https://jellyfin.invalid"
+    PATH = "/Auth/Keys/synthetic-key?token=synthetic-query"
+    AUTHENTICATED_URL = ORIGIN + PATH
+    EXPECTED_MESSAGE = "GET /Auth/Keys/[redacted] failed with {}."
+
+    def setUp(self):
+        """Use a fake response and require every request to use the patched opener."""
+        self.client = smoke.Client(self.ORIGIN, token="synthetic-auth")  # noqa: S106 - synthetic test token
+        self.response = MagicMock(status=200, headers={"Content-Type": "application/json"})
+        self.response.read.return_value = b'{"Name":"fixture"}'
+        self.urlopen = self.enterContext(patch.object(smoke.urllib.request, "urlopen", return_value=self.response))
+
+    def assert_redacted_failure(self, error_type):
+        """Verify the failure message and rendered traceback omit the secret-bearing context."""
+        try:
+            self.client.request(self.PATH)
+        except SmokeFailure as failure:
+            self.assertEqual(str(failure), self.EXPECTED_MESSAGE.format(error_type.__name__))
+            rendered = "".join(traceback.format_exception(failure))
+            for secret in (self.ORIGIN, "synthetic-key", "synthetic-query", "synthetic-auth"):
+                self.assertNotIn(secret, rendered)
+            self.assertIsNone(failure.__cause__)
+            self.assertTrue(failure.__suppress_context__)
+        else:
+            self.fail(f"Expected a redacted {error_type.__name__} failure")
+
+    def test_bad_redirect_url_is_redacted(self):
+        """Handle a malformed redirect rejected while urllib opens the request."""
+        self.urlopen.side_effect = ValueError(self.AUTHENTICATED_URL)
+        self.assert_redacted_failure(ValueError)
+
+    def test_redirect_hostname_idna_error_is_redacted(self):
+        """Handle a redirect whose host cannot be IDNA encoded."""
+        self.urlopen.side_effect = UnicodeEncodeError("idna", self.AUTHENTICATED_URL, 0, 1, "invalid label")
+        self.assert_redacted_failure(UnicodeEncodeError)
+
+    def test_chunk_length_overflow_is_redacted(self):
+        """Handle an overflow while reading a chunked response."""
+        self.response.read.side_effect = OverflowError(self.AUTHENTICATED_URL)
+        self.assert_redacted_failure(OverflowError)
+
+    def test_json_integer_digit_limit_is_redacted(self):
+        """Decode an integer outside Python's digit limit and within the response size bound."""
+        self.addCleanup(sys.set_int_max_str_digits, sys.get_int_max_str_digits())
+        limit = sys.int_info.str_digits_check_threshold
+        sys.set_int_max_str_digits(limit)
+        self.response.read.return_value = b"1" * (limit + 1)
+        self.assertLess(len(self.response.read.return_value), smoke.MAX_RESPONSE)
+        self.assert_redacted_failure(ValueError)
+
+    def test_read_and_response_close_failures_are_redacted(self):
+        """Cover I/O from the body and from closing the response."""
+        self.response.read.side_effect = http.client.IncompleteRead(self.AUTHENTICATED_URL.encode())
+        self.assert_redacted_failure(http.client.IncompleteRead)
+        self.response.read.side_effect = None
+        self.response.__exit__.side_effect = OSError(self.AUTHENTICATED_URL)
+        self.assert_redacted_failure(OSError)
+
+    def test_json_and_key_normalization_failures_are_redacted(self):
+        """Cover parsing, Unicode decoding and key normalization."""
+        for payload, error_type in ((b"{", json.JSONDecodeError), (b'"\xff"', UnicodeDecodeError)):
+            with self.subTest(error_type=error_type):
+                self.response.read.return_value = payload
+                self.assert_redacted_failure(error_type)
+        self.response.read.return_value = b"{}"
+        with patch.object(smoke, "lower_keys", side_effect=RecursionError(self.AUTHENTICATED_URL)):
+            self.assert_redacted_failure(RecursionError)
+
+    def test_body_serialization_error_escapes_before_open(self):
+        """Keep a programming error during request construction visible."""
+        with self.assertRaises(TypeError):
+            self.client.request(self.PATH, method="POST", body=object())
+        self.urlopen.assert_not_called()
+
+    def test_process_control_exceptions_escape_unchanged(self):
+        """Allow interruption and process exit to propagate even during the send."""
+        for error in (KeyboardInterrupt(), SystemExit(2)):
+            with self.subTest(error=type(error)), self.assertRaises(type(error)) as caught:
+                self.urlopen.side_effect = error
+                self.client.request(self.PATH)
+            self.assertIs(caught.exception, error)
+
+    def test_successful_response_is_lowercased(self):
+        """Successful sends still decode JSON and normalize keys."""
+        self.assertEqual(self.client.request(self.PATH), {"name": "fixture"})
+
+    def test_expected_http_error_is_treated_as_a_response(self):
+        """Keep the HTTPError body available for an expected status and redact an unexpected one."""
+        for expected in (404, 200):
+            self.urlopen.side_effect = smoke.urllib.error.HTTPError(
+                self.AUTHENTICATED_URL, 404, self.AUTHENTICATED_URL, {"Content-Type": "text/plain"}, io.BytesIO(b"missing"),
+            )
+            if expected == 404:
+                self.assertEqual(self.client.request(self.PATH, expected=expected, raw=True),
+                                 (b"missing", {"content-type": "text/plain"}, 404))
+            else:
+                with self.assertRaisesRegex(SmokeFailure, r"^GET /Auth/Keys/\[redacted\] returned HTTP 404;"):
+                    self.client.request(self.PATH, expected=expected, raw=True)
+
+    def test_response_size_bound_remains_a_smoke_failure(self):
+        """Preserve the size diagnostic and accept a body exactly at the bound."""
+        self.response.read.return_value = b"{}"
+        with patch.object(smoke, "MAX_RESPONSE", 1), self.assertRaisesRegex(SmokeFailure, "response exceeded"):
+            self.client.request(self.PATH)
+        with patch.object(smoke, "MAX_RESPONSE", 2):
+            self.assertEqual(self.client.request(self.PATH), {})
+
+
+class RequestFailureHandlerTests(unittest.TestCase):
+    MESSAGE = "GET /System/Info/Public failed with OverflowError."
+
+    def setUp(self):
+        """Plant a read failure and isolate CLI paths, host, log and output fixtures."""
+        root = Path(__file__).resolve().parents[2]
+        self.enterContext(patch.object(sys, "path", [str(root / "tools"), str(root / "tests/integration"), *sys.path]))
+        self.client_module = importlib.import_module("smoke")
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.plugin = self.directory / "JellySin.Plugin.Lastfm.dll"
+        self.plugin.write_bytes(b"fixture")
+        self.report = self.directory / "report.json"
+        self.host = Mock(origin=RequestFailureTests.ORIGIN, started=True, fixture_directory=self.directory)
+        self.host.start.side_effect = self.request
+        self.body = None
+        self.response = MagicMock(status=200, headers={})
+        self.response.read.side_effect = OverflowError("synthetic response failure")
+        self.enterContext(patch.object(smoke.urllib.request, "urlopen", return_value=self.response))
+        self.output = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.errors = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+
+    def request(self, *_args, **_kwargs):
+        """Issue a real smoke request through the fake HTTP response."""
+        return self.client_module.Client(self.host.origin).request("/System/Info/Public", body=self.body)
+
+    def assert_programming_error_escapes(self, invoke):
+        """Make the request body unserializable and verify the handler leaves that error visible."""
+        with patch.object(self, "body", object()), self.assertRaises(TypeError):
+            invoke()
+
+    def patch_main(self, name, argv, **replacements):
+        """Use the CLI arguments and selected fake collaborators of an imported main."""
+        module = importlib.import_module(name)
+        self.enterContext(patch.object(sys, "argv", [name, *map(str, argv)]))
+        for attribute, replacement in replacements.items():
+            self.enterContext(patch.object(module, attribute, replacement))
+        return module.main
+
+    def test_catalog_install_main_records_request_failure(self):
+        """The catalog install writes its failure report even when the response cannot be read."""
+        finish = Mock()
+        main = self.patch_main("catalog_install", ("--version", "0.5.0.0", "--report", self.report),
+                               DockerHost=Mock(return_value=self.host), run=self.request, finish=finish)
+        self.assertEqual(main(), 1)
+        self.assertEqual(finish.call_args.args[-1]["failure"], self.MESSAGE)
+        self.assert_programming_error_escapes(main)
+
+    def test_catalog_canary_main_records_request_failure(self):
+        """The canary install records the redacted failure and runs its finalizer."""
+        finish = Mock()
+        main = self.patch_main("catalog_over_canary", ("--canary", self.plugin, "--release", self.plugin, "--report", self.report),
+                               DockerHost=Mock(return_value=self.host), StandInContainer=Mock(), Repository=Mock(),
+                               write_repository=Mock(), server_arguments=Mock(return_value=()),
+                               place_canary=Mock(), run=self.request, finish=finish)
+        self.assertEqual(main(), 1)
+        self.assertEqual(finish.call_args.args[-1]["failure"], self.MESSAGE)
+        self.assert_programming_error_escapes(main)
+
+    def test_catalog_restart_retries_read_failure(self):
+        """Retry sign-in after a response read failure and propagate a construction failure."""
+        catalog = importlib.import_module("catalog_over_canary")
+        self.response.read.side_effect = [OverflowError("bad chunk"), b'{"AccessToken":"fixture","User":{}}']
+        with patch.object(catalog, "docker"), patch.object(catalog.time, "sleep") as sleep:
+            client = catalog.restart(self.host, "fixture-password")
+            sleep.assert_called_once_with(1)
+            self.assertEqual(client.token, "fixture")
+            with patch.object(catalog, "signed_in", self.request):
+                self.assert_programming_error_escapes(lambda: catalog.restart(self.host, "fixture-password"))
+            sleep.assert_called_once_with(1)
+
+    def test_wait_ready_retries_read_failure(self):
+        """Readiness retries a malformed response within its existing timeout."""
+        self.response.read.side_effect = [OverflowError("bad chunk"), b"{}", b"{}"]
+        client = self.client_module.Client(self.host.origin)
+        with patch.object(smoke.time, "sleep") as sleep:
+            self.client_module.wait_ready(client)
+            sleep.assert_called_once_with(0.5)
+            with patch.object(client, "request", self.request):
+                self.assert_programming_error_escapes(lambda: self.client_module.wait_ready(client))
+            sleep.assert_called_once_with(0.5)
+
+    def test_page_listener_flows_continue_after_request_failure(self):
+        """An unreadable response fails its flow while subsequent flows still execute."""
+        page = importlib.import_module("page_check")
+        state = {"listener": {"name": "Fixture", "password": "synthetic-password"}}  # noqa: S105 - synthetic fixture
+        with patch.object(page.Client, "authenticate"), patch.object(page, "playback_flow", self.request), \
+                patch.object(page, "history_flow") as history, patch.object(page, "favourite_flow") as favourite:
+            self.assertFalse(page.listener_flows(self.host.origin, Mock(), state))
+            self.assertIn(self.MESSAGE, self.output.getvalue())
+            self.assert_programming_error_escapes(lambda: page.listener_flows(self.host.origin, Mock(), state))
+            history.assert_called_once()
+            favourite.assert_called_once()
+
+    def test_page_main_handles_request_failure(self):
+        """The page check exits with its redacted failure message."""
+        main = self.patch_main("page_check", ("--plugin", self.plugin, "--evidence", self.directory), run=self.request)
+        self.assertEqual(main(), 1)
+        self.assertIn(f"FAIL: {self.MESSAGE}", self.errors.getvalue())
+        self.assert_programming_error_escapes(main)
+
+    def test_removal_main_records_request_failure(self):
+        """The removal check writes its failure and cleans up its fake host."""
+        self.host.started = False
+        main = self.patch_main("removal_leftovers", ("--build", self.plugin, "--report", self.report),
+                               DockerHost=Mock(return_value=self.host), StandInContainer=Mock(),
+                               server_arguments=Mock(return_value=()), run=self.request)
+        self.assertEqual(main(), 1)
+        self.assertEqual(json.loads(self.report.read_text(encoding="utf-8"))["failure"], self.MESSAGE)
+        self.host.cleanup.assert_called_once()
+        self.assert_programming_error_escapes(main)
+
+    def test_settings_main_handles_request_failure(self):
+        """The settings check reports a redacted read failure and returns status one."""
+        main = self.patch_main("settings_entry", ("--plugin", self.plugin, "--evidence", self.directory), run=self.request)
+        self.assertEqual(main(), 1)
+        self.assertIn(f"FAIL: {self.MESSAGE}", self.errors.getvalue())
+        self.assert_programming_error_escapes(main)
+
+    def test_smoke_main_handles_request_failure(self):
+        """The smoke CLI reports an unreadable response and does its normal cleanup."""
+        main = self.patch_main("smoke", (), DockerHost=Mock(return_value=self.host),
+                               arguments=Mock(return_value=argparse.Namespace(cleanup_state=None, plugin=self.plugin,
+                                              image="fixture", published_address="", expect_app_configured=False)))
+        self.assertEqual(main(), 1)
+        self.assertIn(f"Smoke failed: {self.MESSAGE}", self.output.getvalue())
+        self.host.cleanup.assert_called_once()
+        self.assert_programming_error_escapes(main)
+
+    def patch_script(self, name, arguments, *, isolated=False):
+        """Run the actual script entry point with a fake host and stand-in."""
+        module = importlib.import_module(name)
+        page = importlib.import_module("page_check")
+        source = Path(module.__file__)
+        target = source
+        if isolated:
+            target = self.directory / "tests/integration" / source.name
+            target.parent.mkdir(parents=True)
+            target.write_bytes(source.read_bytes())
+        self.enterContext(patch.object(sys, "argv", [name, *map(str, arguments)]))
+        self.enterContext(patch.object(self.client_module, "DockerHost", return_value=self.host))
+        stand_in = Mock(directory=self.directory)
+        self.enterContext(patch.object(page, "StandInContainer", return_value=stand_in))
+        return lambda: runpy.run_path(str(target), run_name="__main__"), stand_in
+
+    def test_proxied_sign_in_cli_handles_request_failure(self):
+        """The CLI reports the normalized failure and exits with status one."""
+        script, _ = self.patch_script("proxied_sign_in", ("--plugin", self.plugin, "--report", self.directory))
+        with self.assertRaises(SystemExit) as caught:
+            script()
+        self.assertEqual(caught.exception.code, 1)
+        self.assertIn(f"FAIL: {self.MESSAGE}", self.errors.getvalue())
+        self.assert_programming_error_escapes(script)
+
+    def test_favourites_load_cli_handles_request_failure(self):
+        """The favourites load CLI reports the redacted error from the fake host startup."""
+        library = importlib.import_module("library_load")
+        script, _ = self.patch_script("favourites_load", ("--plugin", self.plugin, "--report", self.report))
+        with patch.object(library, "fixtures"), self.assertRaises(SystemExit) as caught:
+            script()
+        self.assertEqual(caught.exception.code, self.MESSAGE)
+        with patch.object(library, "fixtures"):
+            self.assert_programming_error_escapes(script)
+
+    def test_library_load_main_keeps_evidence_for_request_failure(self):
+        """The inner load handler keeps evidence and then re-raises the normalized failure."""
+        keep = Mock()
+        main = self.patch_main("library_load", ("--plugin", self.plugin, "--report", self.report),
+                               DockerHost=Mock(return_value=self.host), StandInContainer=Mock(), keep=keep, exercise=self.request)
+        with self.assertRaisesRegex(self.client_module.SmokeFailure, re.escape(self.MESSAGE)):
+            main()
+        self.assert_programming_error_escapes(main)
+        keep.assert_called_once_with(self.host, ANY, self.report)
+
+    def test_library_load_cli_handles_request_failure(self):
+        """The outer load handler exits with the redacted failure message."""
+        script, stand_in = self.patch_script("library_load", ("--plugin", self.plugin, "--report", self.report))
+        stand_in.start.side_effect = self.request
+        with self.assertRaises(SystemExit) as caught:
+            script()
+        self.assertEqual(caught.exception.code, self.MESSAGE)
+        self.assert_programming_error_escapes(script)
+
+    def test_native_userdata_captures_host_log_for_request_failure(self):
+        """The userdata main saves evidence for a failed startup request and still cleans up."""
+        main = self.patch_main("native_userdata", ("--plugin", self.plugin, "--probe", self.plugin),
+                               DockerHost=Mock(return_value=self.host), StandInContainer=Mock(), ROOT=self.directory,
+                               docker=Mock(return_value="fixture log"), run=self.request)
+        log = self.directory / "build/native-probe-host.log"
+        with self.assertRaisesRegex(self.client_module.SmokeFailure, re.escape(self.MESSAGE)):
+            main()
+        self.assertEqual(log.read_text(encoding="utf-8"), "fixture log")
+        self.host.cleanup.assert_called_once()
+        log.unlink()
+        self.assert_programming_error_escapes(main)
+        self.assertFalse(log.exists())
+
+    def test_native_userdata_cli_handles_request_failure(self):
+        """The CLI handles a fake startup failure before any userdata operation begins."""
+        native_library = importlib.import_module("native_library")
+        script, _ = self.patch_script("native_userdata", ("--plugin", self.plugin, "--probe", self.plugin), isolated=True)
+        self.enterContext(patch.object(self.client_module, "fixture_music"))
+        self.enterContext(patch.object(native_library, "match_fixtures"))
+        self.enterContext(patch.object(self.client_module, "docker", return_value="fixture log"))
+        with self.assertRaises(SystemExit) as caught:
+            script()
+        self.assertEqual(caught.exception.code, 1)
+        self.assertIn(f"Native userdata probe failed: {self.MESSAGE}", self.errors.getvalue())
+        self.assert_programming_error_escapes(script)
 
 
 class ServerChoiceTests(unittest.TestCase):
