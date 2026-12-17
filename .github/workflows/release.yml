@@ -1,7 +1,8 @@
 name: Publish exact release tag
 # The tag build runs in the reusable signing workflow, so provenance, the SBOM attestation
 # and the cosign signatures name build-signed.yml at this tag. The publish job checks them
-# with the same verify-signed action the rehearsal uses and publishes only verified bytes.
+# with the same verify-signed action the rehearsal uses, then publishes the verified files
+# and their signature bundles from dist/.
 on:
   workflow_dispatch:
 permissions:

@@ -1,0 +1,85 @@
+name: Recover publication of a verified release tag
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Original release tag (vX.Y.Z)
+        required: true
+        type: string
+      run-id:
+        description: Release workflow run ID on that tag whose publish job failed
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: recover-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      attestations: read
+      actions: read
+    concurrency:
+      # Share the original publication workflow's group for this tag.
+      group: publish-refs/tags/${{ inputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - name: Validate recovery inputs
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_RUN_ID: ${{ inputs.run-id }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'Expected a release tag in vX.Y.Z form.' >&2
+            exit 1
+          fi
+          if [[ ! "$RELEASE_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo 'Expected a Release workflow run ID containing only digits.' >&2
+            exit 1
+          fi
+      - name: Check out the exact tag and fetch origin/main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the verifier from this main workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: build/recovery-main
+          sparse-checkout: .github/actions/verify-signed
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-build-${{ inputs.run-id }}
+          run-id: ${{ inputs.run-id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/signed-build
+      - name: Stage the downloaded artifacts for verification
+        shell: bash
+        run: |
+          for directory in dist signatures; do
+            source="$RUNNER_TEMP/signed-build/$directory"
+            if [[ ! -d "$source" || -L "$source" || -e "$directory" || -L "$directory" ]]; then
+              printf 'Cannot stage the signed build directory: %s\n' "$directory" >&2
+              exit 1
+            fi
+            mv -T -- "$source" "$directory"
+          done
+      - uses: ./build/recovery-main/.github/actions/verify-signed
+        with:
+          source-ref: refs/tags/${{ inputs.tag }}
+      - name: Verify bytes, resume missing draft uploads and publish
+        uses: jellysin/release-helper/actions/publish@fdc3bacd4a87749466c1af6d25a08fdefb4c500f # v1.7.2
+        with:
+          directory: dist
+          tag: ${{ inputs.tag }}
+          token: ${{ github.token }}
+          signer-workflow: .github/workflows/build-signed.yml
+          verified-tag-recovery: true

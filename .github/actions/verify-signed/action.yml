@@ -1,7 +1,11 @@
 name: Verify the signed build
 description: >-
   Check provenance, the SBOM attestation and the cosign signature of every file in dist/
-  against build-signed.yml at the calling ref. Any file that fails either check fails the job.
+  against build-signed.yml at the source ref. Copy the verified bundles next to the files.
+inputs:
+  source-ref:
+    description: Full ref of the signed build.
+    default: ${{ github.ref }}
 runs:
   using: composite
   steps:
@@ -13,20 +17,40 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         SIGNER: ${{ github.repository }}/.github/workflows/build-signed.yml
+        SOURCE_REF: ${{ inputs.source-ref }}
       run: |
         for file in dist/*; do
-          gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$SIGNER" --source-ref "$GITHUB_REF" --deny-self-hosted-runners
+          gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$SIGNER" --source-ref "$SOURCE_REF" --deny-self-hosted-runners
         done
         for file in dist/*.zip; do
-          gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$SIGNER" --source-ref "$GITHUB_REF" --deny-self-hosted-runners --predicate-type https://spdx.dev/Document/v2.3
+          gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$SIGNER" --source-ref "$SOURCE_REF" --deny-self-hosted-runners --predicate-type https://spdx.dev/Document/v2.3
         done
     # Runs after a failed attestation check too, so a tampered file shows both rejections.
     - name: Verify the cosign signatures with cosign verify-blob
       if: success() || failure()
       shell: bash
       env:
-        IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/build-signed.yml@${{ github.ref }}
+        IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/build-signed.yml@${{ inputs.source-ref }}
       run: |
         for file in dist/*; do
           cosign verify-blob --bundle "signatures/$(basename "$file").sigstore.json" --certificate-identity "$IDENTITY" --certificate-oidc-issuer https://token.actions.githubusercontent.com "$file"
+        done
+    - name: Copy verified signature bundles into dist
+      if: success()
+      shell: bash
+      run: |
+        files=(dist/*)
+        for file in "${files[@]}"; do
+          bundle="signatures/${file##*/}.sigstore.json"
+          if [[ ! -f "$bundle" || -L "$bundle" ]]; then
+            printf 'Missing or unsafe signature bundle: %s\n' "$bundle" >&2
+            exit 1
+          fi
+          if [[ -e "$file.sigstore.json" || -L "$file.sigstore.json" ]]; then
+            printf 'Signature bundle already exists: %s.sigstore.json\n' "$file" >&2
+            exit 1
+          fi
+        done
+        for file in "${files[@]}"; do
+          cp --no-clobber --no-target-directory -- "signatures/${file##*/}.sigstore.json" "$file.sigstore.json"
         done

@@ -222,6 +222,12 @@ Immutable releases must be
 enabled before publication. Retry by dispatching the same workflow on the same tag;
 never use an upload replacement option or change already published bytes.
 
+At publication, `dist/` contains the plugin ZIP, `release.json`, `checksums.txt`,
+and `sbom.spdx.json`, each paired with a `.sigstore.json` bundle for eight files in total.
+If the publish job fails, dispatch `recover-release.yml` on `main` with the original
+tag and the failed Release run ID while that run's signed artifact is still available.
+Recovery verifies and publishes the saved files without changing their bytes or the tag.
+
 The first release, `0.1.0`, was published this way on 2026-10-17; the record is
 `docs/validation/release-0.1.0.md`. Each later release has its record next to it, such
 as `docs/validation/release-0.2.0.md`.
