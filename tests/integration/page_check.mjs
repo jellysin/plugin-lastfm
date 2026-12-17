@@ -1,11 +1,17 @@
-// The browser half of page_check.py: opens each page of the plugin the way a person does, saves one screenshot per
-// page into the evidence directory and prints one line per check. Exits 1 on a failure or on any page error.
+// The browser half of page_check.py captures the plugin's Jellyfin surfaces, then reviews a favourite removal
+// after the listener flows. Either phase exits 1 on a failed check or page error.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium } from '@playwright/test';
+import { chromium, errors as playwrightErrors } from '@playwright/test';
 
+const phase = process.argv[3];
+if (phase !== 'pages' && phase !== 'review') {
+  console.error('Choose a browser phase: pages or review.');
+  process.exit(1);
+}
 const run = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const settingsPage = '/web/index.html#/configurationpage?name=jellysin-lastfm';
+const listenerSettingsPage = '/web/index.html#/mypreferencesmenu?lastfm=open';
 const wait = 30_000;
 const approvalToken = 'stand-in-approval-token';
 
@@ -66,7 +72,7 @@ async function saved(page, path, method, click) {
   return (await response).status();
 }
 
-const checks = {
+const pageChecks = {
   'administrator settings page': async context => {
     const page = await settings(context);
     // The page fills the settings first and the application status after them; once the status shows, both are loaded.
@@ -90,7 +96,7 @@ const checks = {
   },
   'ordinary user connects through the stand-in': async context => {
     const page = await session(context, run.listener);
-    await page.goto(run.origin + '/web/index.html#/mypreferencesmenu?lastfm=open');
+    await page.goto(run.origin + listenerSettingsPage);
     let frame = page.frameLocator('iframe[title="Last.fm"]');
     await frame.locator('#connect-lastfm').waitFor({ state: 'visible', timeout: wait });
     const callback = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/JellySin/Lastfm/Callback'), { timeout: wait });
@@ -163,6 +169,17 @@ const checks = {
     await shot(details, '8-import-preview');
     return JSON.stringify((await text(frame, '#history-preview-list p:first-child')).slice(0, 80));
   },
+  'playlist creation': async () => {
+    const frame = run.frame();
+    const name = 'Last.fm loved tracks';
+    await frame.locator('#playlist-name').fill(name, { timeout: wait });
+    await frame.locator('#playlist-create').click({ timeout: wait });
+    const playlist = frame.locator('#playlist-list li', { hasText: name });
+    await playlist.waitFor({ state: 'visible', timeout: wait });
+    await playlist.locator('a', { hasText: 'Open playlist' }).waitFor({ state: 'visible', timeout: wait });
+    await shot(frame, '10-playlists', '#playlists');
+    return `created ${name} with a link to the Jellyfin playlist`;
+  },
   'disconnect confirmation': async () => {
     const frame = run.frame();
     await frame.locator('#disconnect-lastfm').click();
@@ -175,8 +192,103 @@ const checks = {
     require(status === `Connected as ${run.lastfmUser}`, `the page says ${JSON.stringify(status)}`);
     return status;
   },
+  'administrator scheduled tasks': async context => {
+    const page = await context.newPage();
+    await page.goto(run.origin + '/web/index.html#/dashboard/tasks', { timeout: wait });
+    const tasks = ['Reconcile Last.fm favourites', 'Refresh Last.fm playlists', 'Retry Last.fm scrobble delivery'];
+    for (const task of tasks) {
+      await page.locator('h3', { hasText: task }).waitFor({ state: 'visible', timeout: wait });
+    }
+    await shot(page, '11-scheduled-tasks');
+    return tasks.join(', ');
+  },
+  'administrator metadata downloaders': async context => {
+    const page = await context.newPage();
+    await page.goto(run.origin + '/web/index.html#/dashboard/libraries', { timeout: wait });
+    await page.getByText('Smoke Public', { exact: true }).waitFor({ state: 'visible', timeout: wait });
+    await page.locator('main button.MuiIconButton-root').last().click({ timeout: wait });
+    const manage = page.locator('[role=menuitem]').filter({ hasText: 'Manage library', visible: true });
+    await manage.click({ timeout: wait });
+    const downloaders = page.locator('.metadataFetchers').filter({ visible: true });
+    for (const type of ['MusicArtist', 'MusicAlbum']) {
+      const lastfm = downloaders.locator(`.metadataFetcher[data-type="${type}"] .metadataFetcherItem[data-pluginname="Last.fm"]`);
+      await lastfm.scrollIntoViewIfNeeded({ timeout: wait });
+      await lastfm.waitFor({ state: 'visible', timeout: wait });
+    }
+    await shot(downloaders, '12-metadata-downloaders');
+    return 'Last.fm is listed for Music Artists and Music Albums';
+  },
+  'artist and album links to Last.fm': async context => {
+    const openDetails = async id => {
+      const page = await context.newPage();
+      const query = new URLSearchParams({ id, serverId: run.serverId });
+      await page.goto(`${run.origin}/web/index.html#/details?${query}`, { timeout: wait });
+      return page;
+    };
+    const lastfmLink = page => page.locator('a[href^="https://www.last.fm/music/"]').filter({ hasText: 'Last.fm', visible: true });
+    const artist = await openDetails(run.artistItemId);
+    const link = lastfmLink(artist);
+    await link.waitFor({ state: 'visible', timeout: wait });
+    const expected = 'https://www.last.fm/music/' + encodeURIComponent(run.artist).replaceAll('%20', '+');
+    require(await link.getAttribute('href', { timeout: wait }) === expected, `the artist link does not point to ${expected}`);
+    await shot(artist, '13-artist-link');
+    const album = await openDetails(run.albumItemId);
+    await lastfmLink(album).waitFor({ state: 'visible', timeout: wait });
+    await shot(album, '14-album-link');
+    return 'both Jellyfin detail pages link to Last.fm';
+  },
+  'page outside Jellyfin': async context => {
+    const page = await context.newPage();
+    await page.goto(run.origin + '/JellySin/Lastfm/', { timeout: wait });
+    await page.locator('#open-in-jellyfin').waitFor({ state: 'visible', timeout: wait });
+    require(await page.locator('input[type=password]').count() === 0, 'the standalone page has a password input');
+    await shot(page, '15-outside-jellyfin');
+    await page.locator('#open-in-jellyfin-link').click({ timeout: wait });
+    await page.waitForURL(run.origin + '/web/index.html#/mypreferencesmenu', { timeout: wait });
+    await page.locator('a.lnkJellySinLastfm').waitFor({ state: 'visible', timeout: wait });
+    return 'Open in Jellyfin leads to the Last.fm entry in user settings';
+  },
 };
 
+async function waitForRemoval(frame, removal) {
+  // The sync can finish before Jellyfin's native favourite save event reaches the plugin.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await frame.locator('#favourites-sync').click({ timeout: wait });
+    try {
+      await removal.waitFor({ state: 'visible', timeout: 5_000 });
+      return;
+    } catch (error) {
+      if (!(error instanceof playwrightErrors.TimeoutError)) throw error;
+    }
+  }
+  throw new Refused(`no proposal to remove ${run.similarLocal} from Last.fm after five syncs`);
+}
+
+const reviewChecks = {
+  'favourite removal review': async context => {
+    const page = await session(context, run.listener);
+    await page.goto(run.origin + listenerSettingsPage, { timeout: wait });
+    const frame = page.frameLocator('iframe[title="Last.fm"]');
+    await frame.locator('#connection-status', { hasText: `Connected as ${run.lastfmUser}` }).waitFor({ state: 'visible', timeout: wait });
+    const response = await page.request.delete(new URL(`/UserFavoriteItems/${run.similarItemId}`, page.url()).href, {
+      headers: { Authorization: `MediaBrowser Token="${run.listener.token}"` },
+      maxRedirects: 0,
+      timeout: wait,
+    });
+    require(response.ok(), `removing the Jellyfin favourite answered HTTP ${response.status()}`);
+    const row = frame.locator('#removal-list li', { hasText: run.similarLocal });
+    const removal = row.filter({ hasText: 'Remove the favourite from Last.fm?' });
+    await waitForRemoval(frame, removal);
+    // Opened by its address, the dialog can show before the web client has finished loading behind it.
+    await page.locator('.docspinner.mdlSpinnerActive').waitFor({ state: 'detached', timeout: wait });
+    await shot(frame, '16-favourite-removal-review', '#favourites');
+    await removal.locator('button').nth(1).filter({ hasText: 'Keep unchanged' }).click({ timeout: wait });
+    await row.waitFor({ state: 'detached', timeout: wait });
+    return `dismissed the Last.fm removal proposal for ${run.similarLocal}`;
+  },
+};
+
+const checks = phase === 'pages' ? pageChecks : reviewChecks;
 const browser = await chromium.launch();
 const results = [];
 const errors = [];
@@ -196,5 +308,6 @@ try {
   }
 } finally { await browser.close(); }
 for (const error of errors) console.log(`PAGE ERROR: ${error}`);
-writeFileSync(join(run.evidence, 'result.json'), JSON.stringify({ server: run.version, results, errors }, null, 1) + '\n');
+const resultFile = phase === 'pages' ? 'result.json' : 'result-review.json';
+writeFileSync(join(run.evidence, resultFile), JSON.stringify({ server: run.version, results, errors }, null, 1) + '\n');
 process.exit(results.length === Object.keys(checks).length && results.every(result => result.passed) && errors.length === 0 ? 0 : 1);
