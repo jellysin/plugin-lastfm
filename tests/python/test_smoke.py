@@ -213,6 +213,14 @@ class RequestFailureTests(unittest.TestCase):
         """Successful sends still decode JSON and normalize keys."""
         self.assertEqual(self.client.request(self.PATH), {"name": "fixture"})
 
+    def test_empty_method_decodes_expected_response(self):
+        self.assertEqual(self.client.request(self.PATH, method=""), {"name": "fixture"})
+
+    def test_empty_method_reports_unexpected_status(self):
+        self.response.status = 503
+        with self.assertRaisesRegex(SmokeFailure, r"^ /Auth/Keys/\[redacted\] returned HTTP 503;"):
+            self.client.request(self.PATH, method="")
+
     def test_expected_http_error_is_treated_as_a_response(self):
         """Keep the HTTPError body available for an expected status and redact an unexpected one."""
         for expected in (404, 200):

@@ -86,7 +86,8 @@ def lower_keys(value: Any) -> Any:
 
 
 def _receive_response(
-    request: urllib.request.Request, display_path: str, expected: int | tuple[int, ...], raw: bool, timeout: float,
+    request: urllib.request.Request, method: str, display_path: str,
+    expected: int | tuple[int, ...], raw: bool, timeout: float,
 ) -> Any:
     """Send the validated request and read, check and decode its bounded response."""
     try:
@@ -99,7 +100,7 @@ def _receive_response(
         status, incoming = response.status, dict(response.headers)
     require(len(payload) <= MAX_RESPONSE, "HTTP response exceeded the smoke-test bound.")
     allowed = (expected,) if isinstance(expected, int) else expected
-    require(status in allowed, f"{request.method} {display_path} returned HTTP {status}; expected {allowed}.")
+    require(status in allowed, f"{method} {display_path} returned HTTP {status}; expected {allowed}.")
     if raw:
         return payload, {key.lower(): value for key, value in incoming.items()}, status
     return lower_keys(json.loads(payload)) if payload else None
@@ -135,7 +136,7 @@ class Client:
             url, data=data, headers=outgoing, method=method
         )
         try:
-            return _receive_response(request, display_path, expected, raw, timeout)
+            return _receive_response(request, method, display_path, expected, raw, timeout)
         except SmokeFailure:
             raise
         except Exception as error:
