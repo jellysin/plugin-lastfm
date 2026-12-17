@@ -5,6 +5,7 @@ using JellySin.Plugin.Lastfm.Transport;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Testing;
+using Xunit.Sdk;
 
 namespace JellySin.Plugin.Lastfm.Tests.Features;
 
@@ -58,14 +59,46 @@ public sealed class FavouritesRequestBoundTests
         Assert.True(runs.IsRunning(f.Core.UserId));
         Assert.Null(review.LastSync);
 
-        // Join the held run before it can finish and a new run can start.
-        var ended = runs.RunToEndAsync(f.Core.UserId, Ct);
-        release.Set();
-        await ended.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await runs.ReleaseToEndAsync(f.Core.UserId, release, Ct);
 
         var finished = await f.Favourites.GetReviewAsync(f.Core.UserId, Ct);
         Assert.NotNull(finished.LastSync);
         Assert.False(runs.IsRunning(f.Core.UserId));
+    }
+
+    [Fact]
+    public async Task ReleaseToEndRefusesAnAlreadySetGateWithoutStartingASecondRun()
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        var local = f.AddLocal("Loved on Last.fm");
+        f.Loved.Add(local.Track);
+        using var release = new ManualResetEventSlim(initialState: true);
+        await f.Runs.SetEnabledAsync(f.Core.UserId, true, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await f.ReconciliationEndedAsync(Ct);
+        Assert.Equal(2, LovedReads(f));
+
+        var failure = await Assert.ThrowsAsync<FalseException>(() => f.Runs.ReleaseToEndAsync(f.Core.UserId, release, Ct));
+
+        Assert.Contains("The release gate is already set.", failure.Message);
+        Assert.False(f.Runs.IsRunning(f.Core.UserId));
+        Assert.Equal(2, LovedReads(f));
+    }
+
+    [Fact]
+    public async Task ReleaseToEndRefusesWhenNoRunIsHeldWithoutStartingOne()
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await f.Favourites.SetEnabledAsync(f.Core.UserId, true, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        using var release = new ManualResetEventSlim();
+
+        var failure = await Assert.ThrowsAsync<TrueException>(() => f.Runs.ReleaseToEndAsync(f.Core.UserId, release, Ct));
+
+        Assert.Contains("No favourite run is held for this user.", failure.Message);
+        Assert.False(release.IsSet);
+        Assert.False(f.Runs.IsRunning(f.Core.UserId));
+        Assert.Equal(0, LovedReads(f));
     }
 
     [Fact]
@@ -164,9 +197,7 @@ public sealed class FavouritesRequestBoundTests
         await matching.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         Assert.Null(review.Status);
 
-        var ended = runs.RunToEndAsync(f.Core.UserId, Ct);
-        release.Set();
-        await ended.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await runs.ReleaseToEndAsync(f.Core.UserId, release, Ct);
 
         var stored = await f.Favourites.GetReviewAsync(f.Core.UserId, Ct);
         Assert.Equal("The last synchronization did not finish. Synchronize again.", stored.Status);

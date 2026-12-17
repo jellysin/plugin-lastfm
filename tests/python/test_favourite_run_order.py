@@ -1,124 +1,83 @@
-"""Detect tests that release a held favourite run before joining it."""
+"""Keep direct favourite run joins in the helper and the disposal test."""
 
 import re
 import unittest
 from pathlib import Path
 
-NON_CODE = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\\n])*"')
-RUN_ORDER = re.compile(
-    r"^[^\S\n]*\[(?P<test>Fact|Theory)"
-    r"|\bvar\s+(?P<inferred>\w+)\s*=\s*new\s+ManualResetEventSlim\s*\("
-    r"|\bManualResetEventSlim\s+(?P<typed>\w+)\s*(?=[=;])"
-    r"|(?<![\w.])(?P<released>\w+)\s*\.\s*Set\s*\(\s*\)\s*;"
-    r"|\b(?P<join>RunToEndAsync)\s*\(",
-    re.MULTILINE,
-)
+HELPER = "Features/HeldFavouriteRun.cs"
+DISPOSAL_TESTS = "Features/FavouritesRequestBoundTests.cs"
+EXCEPTIONS = {
+    DISPOSAL_TESTS: (2, "DisposeDuringHeldRunEndsTheRun ends the run by disposal without releasing the gate."),
+}
+RUN_TO_END = re.compile(r"\bRunToEndAsync\b")
 
 
-def find_run_order_violations(source: str) -> tuple[list[int], int]:
-    """Return offending call lines and the count of calls within tests."""
-    code = NON_CODE.sub(lambda match: re.sub(r"[^\n]", " ", match[0]), source)
+def find_direct_join_violations(sources: dict[str, str]) -> list[str]:
+    """Count every whole-word occurrence, including in comments and method groups."""
+    counts = {path: len(RUN_TO_END.findall(source)) for path, source in sources.items()}
     violations = []
-    calls = 0
-    events = set()
-    in_test = released = False
-    for token in RUN_ORDER.finditer(code):
-        if token["test"]:
-            in_test = True
-            events.clear()
-            released = False
-            continue
-        if not in_test:
-            continue
-        event = token["inferred"] or token["typed"]
-        if event:
-            events.add(event)
-        elif token["released"] in events:
-            released = True
-        elif token["join"]:
-            calls += 1
-            if released:
-                violations.append(code.count("\n", 0, token.start("join")) + 1)
-    return violations, calls
+    if counts.get(HELPER, 0) == 0:
+        violations.append(f"{HELPER}: expected at least one RunToEndAsync occurrence")
+    for path, (expected, reason) in EXCEPTIONS.items():
+        found = counts.get(path, 0)
+        if found != expected:
+            violations.append(f"{path}: expected {expected} RunToEndAsync occurrences, found {found}. {reason}")
+    for path, count in sorted(counts.items()):
+        if count and path != HELPER and path not in EXCEPTIONS:
+            violations.append(f"{path}: use ReleaseToEndAsync in place of RunToEndAsync")
+    return violations
 
 
 class FavouriteRunOrderTests(unittest.TestCase):
-    def test_test_tree_joins_before_releasing(self):
-        root = Path(__file__).resolve().parents[2]
-        test_tree = root / "tests/JellySin.Plugin.Lastfm.Tests"
-        violations = []
-        calls = 0
-        for path in sorted(test_tree.rglob("*.cs")):
-            lines, found = find_run_order_violations(path.read_text(encoding="utf-8-sig"))
-            calls += found
-            violations.extend(f"{path.relative_to(root)}:{line}" for line in lines)
-        self.assertGreater(calls, 0, "No RunToEndAsync calls found in C# tests")
+    def setUp(self):
+        self.sources = {
+            HELPER: "var ended = runs.RunToEndAsync(userId, ct);",
+            DISPOSAL_TESTS: "var ended = runs.RunToEndAsync(userId, ct);\n"
+            "await Assert.ThrowsAsync<ObjectDisposedException>(() => runs.RunToEndAsync(userId, ct));",
+        }
+
+    def test_test_tree_limits_direct_joins(self):
+        root = Path(__file__).resolve().parents[2] / "tests/JellySin.Plugin.Lastfm.Tests"
+        sources = {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8-sig") for path in root.rglob("*.cs")}
+        violations = find_direct_join_violations(sources)
         self.assertEqual(violations, [], "\n".join(violations))
 
-    def test_planted_old_order_reports_call_line(self):
-        source = """[Fact]
-        using var release = new ManualResetEventSlim();
-        release.Set();
-        await runs.RunToEndAsync(userId, ct);
-        """
-        self.assertEqual(find_run_order_violations(source), ([4], 1))
+    def test_direct_call_outside_helper_is_rejected(self):
+        self.sources["OtherTests.cs"] = "await runs.RunToEndAsync(userId, ct);"
+        self.assertEqual(
+            find_direct_join_violations(self.sources),
+            ["OtherTests.cs: use ReleaseToEndAsync in place of RunToEndAsync"],
+        )
 
-    def test_join_before_release_passes(self):
-        source = """[Fact]
-        using ManualResetEventSlim release = new();
-        var ended = runs.RunToEndAsync(userId, ct);
-        release.Set();
-        await ended;
-        """
-        self.assertEqual(find_run_order_violations(source), ([], 1))
+    def test_third_call_in_excepted_file_is_rejected(self):
+        self.sources[DISPOSAL_TESTS] += "\nawait runs.RunToEndAsync(userId, ct);"
+        violation, = find_direct_join_violations(self.sources)
+        self.assertIn(f"{DISPOSAL_TESTS}: expected 2 RunToEndAsync occurrences, found 3", violation)
 
-    def test_release_in_another_test_passes(self):
-        source = """[Fact]
-        using var release = new ManualResetEventSlim();
-        release.Set();
-        [Theory]
-        await runs.RunToEndAsync(userId, ct);
-        """
-        self.assertEqual(find_run_order_violations(source), ([], 1))
+    def test_method_group_is_rejected(self):
+        self.sources["OtherTests.cs"] = "var join = runs.RunToEndAsync;"
+        self.assertEqual(
+            find_direct_join_violations(self.sources),
+            ["OtherTests.cs: use ReleaseToEndAsync in place of RunToEndAsync"],
+        )
 
-    def test_commented_out_code_is_ignored(self):
-        source = """[Fact]
-        using var release = new ManualResetEventSlim();
-        // release.Set();
-        /* release.Set();
-         * await runs.RunToEndAsync(userId, ct);
-         */
-        // using var other = new ManualResetEventSlim();
-        other.Set();
-        var ended = runs.RunToEndAsync(userId, ct);
-        release.Set();
-        // await runs.RunToEndAsync(userId, ct);
-        """
-        self.assertEqual(find_run_order_violations(source), ([], 1))
+    def test_comment_counts(self):
+        self.sources[DISPOSAL_TESTS] += "\n// RunToEndAsync"
+        violation, = find_direct_join_violations(self.sources)
+        self.assertIn(f"{DISPOSAL_TESTS}: expected 2 RunToEndAsync occurrences, found 3", violation)
 
-    def test_split_declaration_reports_call_line(self):
-        source = """[Fact]
-        using var release =
-            new ManualResetEventSlim();
-        release.Set();
-        await runs.RunToEndAsync(userId, ct);
-        """
-        self.assertEqual(find_run_order_violations(source), ([5], 1))
+    def test_stale_exception_is_rejected(self):
+        self.sources[DISPOSAL_TESTS] = "var ended = runs.RunToEndAsync(userId, ct);"
+        violation, = find_direct_join_violations(self.sources)
+        self.assertIn(f"{DISPOSAL_TESTS}: expected 2 RunToEndAsync occurrences, found 1", violation)
 
-    def test_split_call_reports_method_name_line(self):
-        source = """[Fact]
-        using var release = new ManualResetEventSlim();
-        release.Set();
-        await runs
-            .RunToEndAsync(userId, ct);
-        """
-        self.assertEqual(find_run_order_violations(source), ([5], 1))
+    def test_missing_helper_usage_is_rejected(self):
+        self.sources[HELPER] = ""
+        self.assertEqual(
+            find_direct_join_violations(self.sources),
+            [f"{HELPER}: expected at least one RunToEndAsync occurrence"],
+        )
 
-    def test_split_release_reports_call_line(self):
-        source = """[Fact]
-        using var release = new ManualResetEventSlim();
-        release
-            .Set();
-        await runs.RunToEndAsync(userId, ct);
-        """
-        self.assertEqual(find_run_order_violations(source), ([5], 1))
+    def test_only_allowed_occurrences_pass(self):
+        self.sources["OtherTests.cs"] = "var RunToEndAsyncBackup = 0;"
+        self.assertEqual(find_direct_join_violations(self.sources), [])
