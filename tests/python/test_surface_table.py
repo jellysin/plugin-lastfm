@@ -113,8 +113,7 @@ def table_problems(markdown, page_check, settings_entry):
     rows = surface_rows(markdown)
     if not rows:
         return ["empty surface table"]
-    pages = page_shots(page_check)
-    known = pages | settings_shots(settings_entry)
+    known = page_shots(page_check) | settings_shots(settings_entry)
     checks = shots_by_check("page_check", page_check, page_shots) | shots_by_check(
         "settings_entry", settings_entry, settings_shots,
     )
@@ -132,7 +131,7 @@ def table_problems(markdown, page_check, settings_entry):
         problems.extend(check_problems(function, citations, shots & known, checks))
         documented.update(shots)
     problems.extend(f"unknown screenshot {name}" for name in sorted(documented - known))
-    problems.extend(f"undocumented screenshot {name}" for name in sorted(pages - documented))
+    problems.extend(f"undocumented screenshot {name}" for name in sorted(known - documented))
     return problems
 
 
@@ -149,6 +148,13 @@ class SurfaceTableTests(unittest.TestCase):
         self.assertEqual({"1-user-settings"}, settings_shots(SETTINGS_ENTRY))
         self.assertEqual([], table_problems(VALID_TABLE, PAGE_CHECK, SETTINGS_ENTRY))
 
+    def test_rejects_undocumented_settings_screenshot(self):
+        source = SETTINGS_ENTRY.replace("    // await", "    await").replace("commented-out.png", "2-extra-settings.png")
+        self.assertEqual(
+            ["undocumented screenshot 2-extra-settings"],
+            table_problems(VALID_TABLE, PAGE_CHECK, source),
+        )
+
     def test_requires_exact_addresses(self):
         plants = (
             ("Admin settings", "#/configurationpage?name=jellysin-lastfm", "#/configurationpage?name=wrong-plugin"),
@@ -164,8 +170,11 @@ class SurfaceTableTests(unittest.TestCase):
     def test_extra_query_does_not_cover_plain_address(self):
         source = SETTINGS_ENTRY.replace("#/mypreferencesmenu'", "#/mypreferencesmenu?lastfm=open'")
         self.assertEqual(
-            ["Review: route never opened by the browser check #/mypreferencesmenu"],
-            table_problems(TABLE_HEADER + TASK_ROW + REVIEW_ROW, PAGE_CHECK, source),
+            [
+                "Review: route never opened by the browser check #/mypreferencesmenu",
+                "Settings: route never opened by the browser check #/mypreferencesmenu",
+            ],
+            table_problems(VALID_TABLE, PAGE_CHECK, source),
         )
 
     def test_rejects_settings_screenshot_in_a_task_row(self):
@@ -180,8 +189,8 @@ class SurfaceTableTests(unittest.TestCase):
         self.assertEqual(["Assets: unknown settings_entry check unknown"], table_problems(markdown, PAGE_CHECK, SETTINGS_ENTRY))
 
     def test_rejects_swapped_screenshots(self):
-        markdown = TABLE_HEADER + TASK_ROW.replace("11-scheduled-tasks", "16-favourite-removal-review")
-        markdown += REVIEW_ROW.replace("16-favourite-removal-review", "11-scheduled-tasks")
+        markdown = VALID_TABLE.replace(TASK_ROW, TASK_ROW.replace("11-scheduled-tasks", "16-favourite-removal-review"))
+        markdown = markdown.replace(REVIEW_ROW, REVIEW_ROW.replace("16-favourite-removal-review", "11-scheduled-tasks"))
         self.assertEqual(
             [
                 "Tasks: screenshot 16-favourite-removal-review not taken by a cited browser check",
@@ -191,7 +200,7 @@ class SurfaceTableTests(unittest.TestCase):
         )
 
     def test_rejects_dashboard_route_never_opened(self):
-        markdown = TABLE_HEADER + TASK_ROW.replace("#/dashboard/tasks", "#/dashboard/taskz") + REVIEW_ROW
+        markdown = VALID_TABLE.replace("#/dashboard/tasks", "#/dashboard/taskz")
         source = PAGE_CHECK + "const unusedRoute = '/web/index.html#/dashboard/taskz';\n"
         self.assertEqual(
             ["Tasks: route never opened by the browser check #/dashboard/taskz"],
@@ -205,7 +214,7 @@ class SurfaceTableTests(unittest.TestCase):
         )
 
     def test_rejects_unknown_check_even_without_a_screenshot(self):
-        markdown = TABLE_HEADER + TASK_ROW + REVIEW_ROW + (
+        markdown = VALID_TABLE + (
             "| Assets | Client | None | None | `tests/integration/page_check.mjs:unknown` | none |\n"
         )
         self.assertEqual(
@@ -214,7 +223,7 @@ class SurfaceTableTests(unittest.TestCase):
         )
 
     def test_rejects_page_check_screenshot_without_citation(self):
-        markdown = TABLE_HEADER + TASK_ROW.replace("`tests/integration/page_check.mjs:scheduled tasks`", "Browser") + REVIEW_ROW
+        markdown = VALID_TABLE.replace("`tests/integration/page_check.mjs:scheduled tasks`", "Browser")
         self.assertEqual(
             ["Tasks: screenshot 11-scheduled-tasks not taken by a cited browser check"],
             table_problems(markdown, PAGE_CHECK, SETTINGS_ENTRY),

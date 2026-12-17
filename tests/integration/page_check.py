@@ -144,7 +144,7 @@ def prepare_server(host: DockerHost) -> dict[str, Any]:
     return {"direct": host.origin, "serverId": admin.request("/System/Info/Public")["id"],
             "admin": {"id": admin_user["id"], "token": admin.token},
             "listener": {"name": LISTENER, "password": listener_password, "id": listener["id"], "token": listener_client.token}, "seedItemId": seed, "similarItemId": similar,
-            "artistItemId": artist, "albumItemId": album,
+            "artistItemId": artist, "albumItemId": album, "seedPlays": SEED_PLAYS, "similarPlays": SIMILAR_PLAYS,
             "lastfmUser": LASTFM_USER, "artist": ARTIST, "album": ALBUM, "seed": SEED, "similarLocal": SIMILAR_LOCAL, "similarRemote": SIMILAR_REMOTE}
 
 
