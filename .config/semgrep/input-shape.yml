@@ -4,18 +4,21 @@
 #
 # The rule is a heuristic first barrier: Semgrep patterns match syntax, not data flow. The unit tests of each module it
 # guards (feeding non-object entries) are the second barrier. Known limits, tracked in issue 338:
-# - a variable first bound to XML elements and later rebound to parsed entries keeps the XML exemption;
-# - a guard whose invalid branch exits only on some paths (`if strict: continue`) still counts as an exit;
-# - a guard on one name does not follow a copy of the value under another name;
-# - a loop variable rebound after its guard (`entry = None`) keeps the guard's exemption.
-# - inside `if not isinstance(entry, dict)`, the rule falsely reports safe reads after an exiting
-#   `if not isinstance(entry, Mapping)` guard or in that nested guard's `else`. The other limits can miss unchecked
-#   reads. Write the nested check as a positive guard (`if isinstance(entry, Mapping)`) and read inside its body.
+# - missed read: a single-variable loop over a non-XML receiver's `iter` or `findall` with one positional
+#   string literal still gets the XML exemption. An XML iterator variable also keeps the exemption after rebinding.
+# - missed read: an invalid branch can count as exiting even if the exit runs only on some paths
+#   (`if strict: continue`).
+# - missed read: a loop variable rebound after its guard (`entry = None`) keeps the guard's exemption.
+# - missed read or false report: the rule does not follow aliases. Reads through an alias can go unreported, and
+#   a guard on an alias does not exempt reads through the original loop variable.
+# - false report: inside `if not isinstance(entry, dict)`, the rule flags safe reads after an exiting
+#   `if not isinstance(entry, Mapping)` guard or in that nested guard's `else`.
 #
-# A read counts as checked only inside the same loop as the guard: in the body of `if isinstance(entry, dict)` (also
-# as either side of `and`), in the `else` of `if not isinstance(entry, dict)`, after such a guard that ends in
-# `continue`, `break`, `raise` or `return`, or right of `isinstance(entry, dict) and`. `Mapping` and `<module>.Mapping`
-# count like `dict`; tuples or unions of types do not.
+# Positive `isinstance(entry, dict)` guards exempt reads in the same loop's `if` body when the check is the
+# full condition or an operand of its top-level `and` chain. Within an `and` expression, only operands after
+# the check are exempt. Negated guards exempt reads in their `else` or after an invalid branch that exits via
+# `continue`, `break`, `raise` (including a bare re-raise) or `return`. The accepted types are
+# `dict`, `Mapping` and `<module>.Mapping` as single types.
 rules:
   - id: python-unchecked-entry-shape
     message: >-
@@ -48,43 +51,39 @@ rules:
                   ...
         - not:
             inside:
-              any:
-                - |
-                  for $X in $ELEM.findall(...):
-                    ...
-                - |
-                  for $X in $ELEM.iter(...):
-                    ...
-                - |
-                  $ITER = $ELEM.findall(...)
-                  ...
-                  for $X in $ITER:
-                    ...
-                - |
-                  $ITER = $ELEM.iter(...)
-                  ...
-                  for $X in $ITER:
-                    ...
-                - |
-                  try:
-                    ...
-                    $ITER = $ELEM.findall(...)
-                    ...
-                  except ...:
-                    ...
-                  ...
-                  for $X in $ITER:
-                    ...
-                - |
-                  try:
-                    ...
-                    $ITER = $ELEM.iter(...)
-                    ...
-                  except ...:
-                    ...
-                  ...
-                  for $X in $ITER:
-                    ...
+              all:
+                - any:
+                    - |
+                      for $X in $ELEM.$XML_METHOD($XML_TAG):
+                        ...
+                    - |
+                      $ITER = $ELEM.$XML_METHOD($XML_TAG)
+                      ...
+                      for $X in $ITER:
+                        ...
+                    - |
+                      try:
+                        ...
+                        $ITER = $ELEM.$XML_METHOD($XML_TAG)
+                        ...
+                      except ...:
+                        ...
+                      ...
+                      for $X in $ITER:
+                        ...
+              where:
+                - metavariable: $XML_METHOD
+                  regex: ^(findall|iter)$
+                # The nested regex checks source spelling instead of a propagated string value.
+                - metavariable: $XML_TAG
+                  all:
+                    - regex: |-
+                        (?isx) ^ [ru]? (?:
+                            """ (?: \\. | (?! """ | \\ ) . )* """
+                          | ''' (?: \\. | (?! ''' | \\ ) . )* '''
+                          | " (?: \\. | [^"\\\r\n] )* "
+                          | ' (?: \\. | [^'\\\r\n] )* '
+                        ) $
         # Body of a positive guard in the same loop; the condition and the `else` stay checked.
         - not:
             inside:
@@ -101,15 +100,7 @@ rules:
                     - |
                       for $X in $ITER:
                         ...
-                        if isinstance($X, $POSITIVE_TYPE) and ...:
-                          ...
-                          $S
-                          ...
-                        ...
-                    - |
-                      for $X in $ITER:
-                        ...
-                        if ... and isinstance($X, $POSITIVE_TYPE):
+                        if ... and isinstance($X, $POSITIVE_TYPE) and ...:
                           ...
                           $S
                           ...
@@ -125,15 +116,7 @@ rules:
                     - |
                       for (..., $X, ...) in $ITER:
                         ...
-                        if isinstance($X, $POSITIVE_TYPE) and ...:
-                          ...
-                          $S
-                          ...
-                        ...
-                    - |
-                      for (..., $X, ...) in $ITER:
-                        ...
-                        if ... and isinstance($X, $POSITIVE_TYPE):
+                        if ... and isinstance($X, $POSITIVE_TYPE) and ...:
                           ...
                           $S
                           ...
@@ -142,14 +125,15 @@ rules:
                 - metavariable: $POSITIVE_TYPE
                   regex: ^(dict|Mapping|[A-Za-z_][\w.]*\.Mapping)$
                 - focus: $S
-        # Right side of `isinstance(entry, dict) and ...`, which runs only for mappings.
+        # Only operands after the guard run exclusively for mappings.
         - not:
             inside:
               all:
-                - isinstance($X, $SHORT_CIRCUIT_TYPE) and ...
+                - ... and isinstance($X, $SHORT_CIRCUIT_TYPE) and ... and $RIGHT and ...
               where:
                 - metavariable: $SHORT_CIRCUIT_TYPE
                   regex: ^(dict|Mapping|[A-Za-z_][\w.]*\.Mapping)$
+                - focus: $RIGHT
         # Ellipses in the negated-guard exemptions can reach into the invalid branch.
         - any:
             - inside:
@@ -224,6 +208,15 @@ rules:
                                 ...
                                 if not isinstance($X, $NEGATED_TYPE):
                                   ...
+                                  raise
+                                ...
+                                $S
+                                ...
+                            - |
+                              for $X in $ITER:
+                                ...
+                                if not isinstance($X, $NEGATED_TYPE):
+                                  ...
                                   return ...
                                 ...
                                 $S
@@ -261,6 +254,15 @@ rules:
                                 if not isinstance($X, $NEGATED_TYPE):
                                   ...
                                   raise ...
+                                ...
+                                $S
+                                ...
+                            - |
+                              for (..., $X, ...) in $ITER:
+                                ...
+                                if not isinstance($X, $NEGATED_TYPE):
+                                  ...
+                                  raise
                                 ...
                                 $S
                                 ...
