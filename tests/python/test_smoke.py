@@ -15,6 +15,7 @@ import tempfile
 import threading
 import traceback
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import ANY, MagicMock, Mock, patch
 
@@ -315,6 +316,31 @@ class RequestFailureHandlerTests(unittest.TestCase):
                 self.assert_programming_error_escapes(lambda: self.client_module.wait_ready(client))
             sleep.assert_called_once_with(0.5)
 
+    def test_wait_ready_reports_only_the_safe_detail_of_the_last_failure(self):
+        """Report the final failure and keep raw transport details out of the traceback."""
+        url = RequestFailureTests.AUTHENTICATED_URL
+        cases = (
+            (self.client_module.SmokeFailure(self.MESSAGE), self.MESSAGE),
+            (urllib.error.URLError(url), "URLError"),
+            (TimeoutError(url), "TimeoutError"),
+            (ConnectionError(url), "ConnectionError"),
+        )
+        for last, detail in cases:
+            client = Mock()
+            client.request.side_effect = [self.client_module.SmokeFailure("First readiness failure."), last]
+            with self.subTest(detail=detail):
+                with patch.object(smoke.time, "monotonic", side_effect=[0, 0, 1, 180]), \
+                        patch.object(smoke.time, "sleep") as sleep, \
+                        self.assertRaises(self.client_module.SmokeFailure) as caught:
+                    self.client_module.wait_ready(client)
+
+                self.assertEqual(str(caught.exception), f"Jellyfin did not become ready within 180 seconds; last failure: {detail}")
+                self.assertIsNone(caught.exception.__cause__)
+                self.assertTrue(caught.exception.__suppress_context__)
+                self.assertNotIn(url, "".join(traceback.format_exception(caught.exception)))
+                self.assertEqual(client.request.call_count, 2)
+                self.assertEqual(sleep.call_count, 2)
+
     def test_page_listener_flows_continue_after_request_failure(self):
         """An unreadable response fails its flow while subsequent flows still execute."""
         page = importlib.import_module("page_check")
@@ -407,6 +433,20 @@ class RequestFailureHandlerTests(unittest.TestCase):
         self.assert_programming_error_escapes(main)
         keep.assert_called_once_with(self.host, ANY, self.report)
 
+    def test_library_load_preserves_request_failure_when_evidence_collection_fails(self):
+        """A failure keeping the evidence emits its type and preserves the original error."""
+        failure = self.client_module.SmokeFailure(self.MESSAGE)
+        keep = Mock(side_effect=OSError("synthetic evidence detail"))
+        main = self.patch_main("library_load", ("--plugin", self.plugin, "--report", self.report),
+                               DockerHost=Mock(return_value=self.host), StandInContainer=Mock(),
+                               keep=keep, exercise=Mock(side_effect=failure))
+        with self.assertRaises(self.client_module.SmokeFailure) as caught:
+            main()
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(self.errors.getvalue(), "evidence collection failed: OSError\n")
+        keep.assert_called_once_with(self.host, ANY, self.report)
+        self.host.cleanup.assert_called_once()
+
     def test_library_load_cli_handles_request_failure(self):
         """The outer load handler exits with the redacted failure message."""
         script, stand_in = self.patch_script("library_load", ("--plugin", self.plugin, "--report", self.report))
@@ -429,6 +469,21 @@ class RequestFailureHandlerTests(unittest.TestCase):
         log.unlink()
         self.assert_programming_error_escapes(main)
         self.assertFalse(log.exists())
+
+    def test_native_userdata_preserves_request_failure_when_evidence_collection_fails(self):
+        """A failure writing the host log emits its type and preserves the original error."""
+        failure = self.client_module.SmokeFailure(self.MESSAGE)
+        main = self.patch_main("native_userdata", ("--plugin", self.plugin, "--probe", self.plugin),
+                               DockerHost=Mock(return_value=self.host), StandInContainer=Mock(), ROOT=self.directory,
+                               docker=Mock(return_value="fixture log"), run=Mock(side_effect=failure))
+        evidence_error = PermissionError("synthetic evidence detail")
+        with patch.object(Path, "write_text", side_effect=evidence_error) as write, \
+                self.assertRaises(self.client_module.SmokeFailure) as caught:
+            main()
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(self.errors.getvalue(), "evidence collection failed: PermissionError\n")
+        write.assert_called_once_with("fixture log", encoding="utf-8")
+        self.host.cleanup.assert_called_once()
 
     def test_native_userdata_cli_handles_request_failure(self):
         """The CLI handles a fake startup failure before any userdata operation begins."""

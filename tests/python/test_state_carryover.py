@@ -8,7 +8,9 @@ import io
 import json
 import sys
 import tempfile
+import traceback
 import unittest
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -195,9 +197,11 @@ class WaitSettledTests(unittest.TestCase):
         self.request_seconds = 19
         budget = state_carryover.SETTLE_SECONDS
 
-        with self.assertRaisesRegex(SmokeFailure, f"The library did not settle.*within {budget} seconds"):
+        with self.assertRaisesRegex(SmokeFailure, f"The library did not settle.*within {budget} seconds") as caught:
             state_carryover.wait_settled(self.admin, tracks=2)
 
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertNotIn("last request failure", str(caught.exception))
         self.assertGreaterEqual(self.now - self.started, budget)
         self.assertLessEqual(self.now - self.started, budget + 20)
         self.assert_timeouts_within_budget()
@@ -240,6 +244,29 @@ class WaitSettledTests(unittest.TestCase):
                 with self.subTest(detail=detail, after_deadline=after_deadline):
                     self.assert_audio_failure(error, after_deadline=after_deadline, chained=after_deadline)
 
+    def test_settle_reports_redacted_client_failure_after_deadline(self):
+        """Let a real request fail at the opener after its settle budget expires."""
+        origin = "https://jellyfin.invalid"
+        client = state_carryover.Client(origin)
+
+        def fail_request(request, *, timeout):
+            """Advance the clock and plant an error containing the request URL."""
+            self.advance(state_carryover.SETTLE_SECONDS + 1)
+            raise urllib.error.URLError(request.full_url)
+
+        with mock.patch.object(urllib.request, "urlopen", side_effect=fail_request) as opener, \
+                self.assertRaises(SmokeFailure) as caught:
+            state_carryover.wait_settled(client, tracks=1)
+
+        opener.assert_called_once()
+        self.assertGreater(self.now - self.started, state_carryover.SETTLE_SECONDS)
+        failure = caught.exception
+        cause = failure.__cause__
+        self.assertIsInstance(cause, SmokeFailure)
+        self.assertEqual(str(cause), "GET /ScheduledTasks failed with URLError.")
+        self.assertTrue(str(failure).endswith(f"; last request failure: {cause}"))
+        self.assertNotIn(origin, "".join(traceback.format_exception(failure)))
+
     def test_programming_errors_escape_after_the_deadline(self):
         """Keep errors outside the request boundary visible after settling runs out of time."""
         for error in (KeyError("items"), TypeError("wrong shape"), AttributeError("get"), OSError("outside the client")):
@@ -259,6 +286,7 @@ class WaitSettledTests(unittest.TestCase):
             with self.assertRaisesRegex(SmokeFailure, "The library did not settle") as caught:
                 state_carryover.wait_settled(self.admin, tracks=1)
             self.assertIs(caught.exception.__cause__, error)
+            self.assertTrue(str(caught.exception).endswith(f"; last request failure: {error}"))
         else:
             with self.assertRaises(type(error)) as caught:
                 state_carryover.wait_settled(self.admin, tracks=1)

@@ -16,6 +16,7 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import struct
@@ -193,7 +194,10 @@ def main() -> int:
             print("Real-library search and concurrent playback HTTP budgets and scrobble delivery passed.", flush=True)
             return 0
         except SmokeFailure:
-            keep(host, stand_in, args.report)
+            try:
+                keep(host, stand_in, args.report)
+            except Exception as error:
+                print(f"evidence collection failed: {type(error).__name__}", file=sys.stderr, flush=True)
             raise
         finally:
             try:

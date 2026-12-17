@@ -55,6 +55,26 @@ class JudgeListingTests(unittest.TestCase):
                 judge_listing({"plugins": plugins, "folders": {}})
 
 
+class RestartTests(unittest.TestCase):
+    def test_restart_reports_last_failure_after_exhausting_retries(self):
+        """Include the final sign-in failure after both restart attempts fail."""
+        host = mock.Mock()
+        host.name = "fixture-host"
+        failures = [SmokeFailure("First sign-in failure."), SmokeFailure("POST /Users/AuthenticateByName returned HTTP 503.")]
+        with mock.patch.object(catalog_over_canary, "docker"), \
+                mock.patch.object(catalog_over_canary, "RESTART_SECONDS", len(failures)), \
+                mock.patch.object(catalog_over_canary, "signed_in", side_effect=failures) as sign_in, \
+                mock.patch.object(catalog_over_canary.time, "sleep") as sleep, \
+                self.assertRaises(SmokeFailure) as caught:
+            catalog_over_canary.restart(host, "fixture-password")
+
+        self.assertEqual(str(caught.exception), f"The server did not come back after the restart; last failure: {failures[-1]}")
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+        self.assertEqual(sign_in.call_args_list, [mock.call(host, "fixture-password", "SmokeAdmin")] * 2)
+        self.assertEqual(sleep.call_args_list, [mock.call(1)] * 2)
+
+
 class RunOrderTests(unittest.TestCase):
     def setUp(self):
         self.host = mock.Mock(image="fixture-image", version="12.4")

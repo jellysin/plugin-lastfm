@@ -272,8 +272,10 @@ def wait_settled(admin: Client, tracks: int = LIBRARY_TRACKS) -> None:
             raise
         cause = error
 
-    raise SmokeFailure(f"The library did not settle on {tracks} distinct tracks with artists within {SETTLE_SECONDS} seconds: "
-                       f"{[(item['name'], item.get('artists')) for item in items]}.") from cause
+    message = (f"The library did not settle on {tracks} distinct tracks with artists within {SETTLE_SECONDS} seconds: "
+               f"{[(item['name'], item.get('artists')) for item in items]}")
+    detail = f"; last request failure: {cause}" if cause is not None else "."
+    raise SmokeFailure(message + detail) from cause
 
 
 def plugin_version(client: Client) -> str:

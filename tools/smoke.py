@@ -137,16 +137,26 @@ class Client:
         return result["user"]
 
 
+def retry_failure(message: str, last: Exception | None) -> SmokeFailure:
+    """Describe an exhausted retry without exposing raw transport error details."""
+    if last is None:
+        return SmokeFailure(f"{message}.")
+    detail = str(last) if isinstance(last, SmokeFailure) else type(last).__name__
+    return SmokeFailure(f"{message}; last failure: {detail}")
+
+
 def wait_ready(client: Client) -> None:
     deadline = time.monotonic() + 180
+    last = None
     while time.monotonic() < deadline:
         try:
             client.request("/System/Info/Public")
             client.request("/Startup/Configuration", expected=(200, 401, 403), raw=True)
             return
-        except (SmokeFailure, urllib.error.URLError, TimeoutError, ConnectionError):
+        except (SmokeFailure, urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            last = error
             time.sleep(0.5)
-    raise SmokeFailure("Jellyfin did not become ready within 180 seconds.")
+    raise retry_failure("Jellyfin did not become ready within 180 seconds", last) from None
 
 
 def fixture_music(directory: Path, title: str, artist: str = "JellySin Fixture Artist", album: str = "Smoke Album", name: str | None = None,
