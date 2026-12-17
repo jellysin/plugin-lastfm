@@ -55,6 +55,57 @@ jobs:
           path: build/recovery-main
           sparse-checkout: .github/actions/verify-signed
           persist-credentials: false
+      - name: Verify the failed release run for this tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_RUN_ID: ${{ inputs.run-id }}
+        run: |
+          if ! tag_commit=$(git rev-parse --verify --end-of-options "refs/tags/${RELEASE_TAG}^{commit}"); then
+            echo 'Could not resolve the release tag to a commit.' >&2
+            exit 1
+          fi
+          if ! run=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RELEASE_RUN_ID}" \
+            --header 'X-GitHub-Api-Version: 2026-03-10'); then
+            echo 'Could not read the release workflow run.' >&2
+            exit 1
+          fi
+
+          # Keep imports independent of files in the checked-out tag.
+          python3 -I -c '
+          import json
+          import sys
+
+          tag, tag_commit, repository = sys.argv[1:]
+          try:
+              run = json.load(sys.stdin)
+          except ValueError:
+              run = None
+          if not isinstance(run, dict):
+              sys.exit("Release workflow run response is empty or invalid.")
+
+          expected = {
+              "path": ".github/workflows/release.yml",
+              "event": "workflow_dispatch",
+              "head_branch": tag,
+              "head_sha": tag_commit,
+              "status": "completed",
+              "conclusion": "failure",
+              "repository.full_name": repository,
+              "head_repository.full_name": repository,
+          }
+          mismatches = []
+          for field, value in expected.items():
+              actual = run
+              for key in field.split("."):
+                  actual = actual.get(key) if isinstance(actual, dict) else None
+              if actual != value:
+                  mismatches.append(field)
+          for field in mismatches:
+              print(f"Release run field differs: {field}", file=sys.stderr)
+          sys.exit(bool(mismatches))
+          ' "$RELEASE_TAG" "$tag_commit" "$GITHUB_REPOSITORY" <<< "$run"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: signed-build-${{ inputs.run-id }}
