@@ -145,7 +145,7 @@ def prepare_server(host: DockerHost) -> dict[str, Any]:
             "admin": {"id": admin_user["id"], "token": admin.token},
             "listener": {"name": LISTENER, "password": listener_password, "id": listener["id"], "token": listener_client.token}, "seedItemId": seed, "similarItemId": similar,
             "artistItemId": artist, "albumItemId": album,
-            "lastfmUser": LASTFM_USER, "artist": ARTIST, "seed": SEED, "similarLocal": SIMILAR_LOCAL, "similarRemote": SIMILAR_REMOTE}
+            "lastfmUser": LASTFM_USER, "artist": ARTIST, "album": ALBUM, "seed": SEED, "similarLocal": SIMILAR_LOCAL, "similarRemote": SIMILAR_REMOTE}
 
 
 def named(title: str) -> str:

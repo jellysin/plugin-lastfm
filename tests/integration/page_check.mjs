@@ -18,7 +18,9 @@ const approvalToken = 'stand-in-approval-token';
 class Refused extends Error {}
 const ensure = (condition, description) => { if (!condition) throw new Refused(description); };
 const text = async (target, selector) => ((await target.locator(selector).textContent()) ?? '').trim();
-const shot = (target, name, selector) => (selector ? target.locator(selector) : target).screenshot({ path: join(run.evidence, name + '.png') });
+const shot = (target, name, selector) => (selector ? target.locator(selector) : target).screenshot({ path: join(run.evidence, name + '.png'), timeout: wait });
+const lastfmMusicUrl = (...segments) => 'https://www.last.fm/music/' + segments
+  .map(segment => encodeURIComponent(segment).replaceAll('%20', '+')).join('/');
 
 /** A context that reaches only the server under test. Last.fm's approval page approves at once and returns to the callback. */
 async function open(browser, errors) {
@@ -227,13 +229,12 @@ const pageChecks = {
     };
     const lastfmLink = page => page.locator('a[href^="https://www.last.fm/music/"]').filter({ hasText: 'Last.fm', visible: true });
     const artist = await openDetails(run.artistItemId);
-    const link = lastfmLink(artist);
-    await link.waitFor({ state: 'visible', timeout: wait });
-    const expected = 'https://www.last.fm/music/' + encodeURIComponent(run.artist).replaceAll('%20', '+');
-    ensure(await link.getAttribute('href', { timeout: wait }) === expected, `the artist link does not point to ${expected}`);
+    const artistUrl = lastfmMusicUrl(run.artist);
+    ensure(await lastfmLink(artist).getAttribute('href', { timeout: wait }) === artistUrl, `the artist link does not point to ${artistUrl}`);
     await shot(artist, '13-artist-link');
     const album = await openDetails(run.albumItemId);
-    await lastfmLink(album).waitFor({ state: 'visible', timeout: wait });
+    const albumUrl = lastfmMusicUrl(run.artist, run.album);
+    ensure(await lastfmLink(album).getAttribute('href', { timeout: wait }) === albumUrl, `the album link does not point to ${albumUrl}`);
     await shot(album, '14-album-link');
     return 'both Jellyfin detail pages link to Last.fm';
   },
