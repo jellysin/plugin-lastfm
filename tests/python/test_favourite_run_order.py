@@ -6,10 +6,12 @@ from pathlib import Path
 
 NON_CODE = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\\n])*"')
 RUN_ORDER = re.compile(
-    r"\bvar\s+(?P<inferred>\w+)\s*=\s*new\s+ManualResetEventSlim\s*\("
+    r"^[^\S\n]*\[(?P<test>Fact|Theory)"
+    r"|\bvar\s+(?P<inferred>\w+)\s*=\s*new\s+ManualResetEventSlim\s*\("
     r"|\bManualResetEventSlim\s+(?P<typed>\w+)\s*(?=[=;])"
     r"|(?<![\w.])(?P<released>\w+)\s*\.\s*Set\s*\(\s*\)\s*;"
-    r"|\b(?P<join>RunToEndAsync)\s*\("
+    r"|\b(?P<join>RunToEndAsync)\s*\(",
+    re.MULTILINE,
 )
 
 
@@ -20,22 +22,23 @@ def find_run_order_violations(source: str) -> tuple[list[int], int]:
     calls = 0
     events = set()
     in_test = released = False
-    for line_number, line in enumerate(code.splitlines(), start=1):
-        if line.strip().startswith(("[Fact", "[Theory")):
+    for token in RUN_ORDER.finditer(code):
+        if token["test"]:
             in_test = True
             events.clear()
             released = False
-        if in_test:
-            for token in RUN_ORDER.finditer(line):
-                event = token["inferred"] or token["typed"]
-                if event:
-                    events.add(event)
-                elif token["released"] in events:
-                    released = True
-                elif token["join"]:
-                    calls += 1
-                    if released:
-                        violations.append(line_number)
+            continue
+        if not in_test:
+            continue
+        event = token["inferred"] or token["typed"]
+        if event:
+            events.add(event)
+        elif token["released"] in events:
+            released = True
+        elif token["join"]:
+            calls += 1
+            if released:
+                violations.append(code.count("\n", 0, token.start("join")) + 1)
     return violations, calls
 
 
@@ -92,3 +95,30 @@ class FavouriteRunOrderTests(unittest.TestCase):
         // await runs.RunToEndAsync(userId, ct);
         """
         self.assertEqual(find_run_order_violations(source), ([], 1))
+
+    def test_split_declaration_reports_call_line(self):
+        source = """[Fact]
+        using var release =
+            new ManualResetEventSlim();
+        release.Set();
+        await runs.RunToEndAsync(userId, ct);
+        """
+        self.assertEqual(find_run_order_violations(source), ([5], 1))
+
+    def test_split_call_reports_method_name_line(self):
+        source = """[Fact]
+        using var release = new ManualResetEventSlim();
+        release.Set();
+        await runs
+            .RunToEndAsync(userId, ct);
+        """
+        self.assertEqual(find_run_order_violations(source), ([5], 1))
+
+    def test_split_release_reports_call_line(self):
+        source = """[Fact]
+        using var release = new ManualResetEventSlim();
+        release
+            .Set();
+        await runs.RunToEndAsync(userId, ct);
+        """
+        self.assertEqual(find_run_order_violations(source), ([5], 1))
