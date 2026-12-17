@@ -8,6 +8,9 @@
 # - a guard whose invalid branch exits only on some paths (`if strict: continue`) still counts as an exit;
 # - a guard on one name does not follow a copy of the value under another name;
 # - a loop variable rebound after its guard (`entry = None`) keeps the guard's exemption.
+# - inside `if not isinstance(entry, dict)`, the rule falsely reports safe reads after an exiting
+#   `if not isinstance(entry, Mapping)` guard or in that nested guard's `else`. The other limits can miss unchecked
+#   reads. Write the nested check as a positive guard (`if isinstance(entry, Mapping)`) and read inside its body.
 #
 # A read counts as checked only inside the same loop as the guard: in the body of `if isinstance(entry, dict)` (also
 # as either side of `and`), in the `else` of `if not isinstance(entry, dict)`, after such a guard that ends in
