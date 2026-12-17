@@ -16,7 +16,7 @@ const wait = 30_000;
 const approvalToken = 'stand-in-approval-token';
 
 class Refused extends Error {}
-const require = (condition, description) => { if (!condition) throw new Refused(description); };
+const ensure = (condition, description) => { if (!condition) throw new Refused(description); };
 const text = async (target, selector) => ((await target.locator(selector).textContent()) ?? '').trim();
 const shot = (target, name, selector) => (selector ? target.locator(selector) : target).screenshot({ path: join(run.evidence, name + '.png') });
 
@@ -77,20 +77,20 @@ const pageChecks = {
     const page = await settings(context);
     // The page fills the settings first and the application status after them; once the status shows, both are loaded.
     await page.locator('#jellysin-application-status').filter({ hasText: /\S/ }).waitFor({ timeout: wait });
-    require(await page.locator('#jellysin-enabled').isChecked(), 'the plugin is not shown as enabled');
+    ensure(await page.locator('#jellysin-enabled').isChecked(), 'the plugin is not shown as enabled');
     const settingsStatus = await saved(page, '/Plugins/2034650d-a290-4a16-b195-89fb44cfb932/Configuration', 'POST', '#jellysin-settings button[type=submit]');
-    require(settingsStatus >= 200 && settingsStatus < 300, `saving the settings answered HTTP ${settingsStatus}`);
+    ensure(settingsStatus >= 200 && settingsStatus < 300, `saving the settings answered HTTP ${settingsStatus}`);
     // With no application configured the page opens this section itself; a click would close it again.
     if (!(await page.locator('#jellysin-advanced').evaluate(details => details.open))) await page.click('#jellysin-advanced summary');
     await page.fill('#jellysin-api-key', 'a'.repeat(32));
     await page.fill('#jellysin-api-secret', 'b'.repeat(32));
     const applicationStatus = await saved(page, '/JellySin/Lastfm/Admin/Application', 'PUT', '#jellysin-application-form button[type=submit]');
-    require(applicationStatus >= 200 && applicationStatus < 300, `saving the application answered HTTP ${applicationStatus}`);
+    ensure(applicationStatus >= 200 && applicationStatus < 300, `saving the application answered HTTP ${applicationStatus}`);
     await page.locator('#jellysin-remove-override').waitFor({ state: 'visible', timeout: wait });
     // The form re-enables its button once the account section below has been refreshed for the new application.
     await page.waitForFunction(() => !document.querySelector('#jellysin-application-form button[type=submit]').disabled, null, { timeout: wait });
     const account = await text(page, '#jellysin-connection-status');
-    require(!account.startsWith('Add a Last.fm application'), `the account section still asks for an application: ${JSON.stringify(account)}`);
+    ensure(!account.startsWith('Add a Last.fm application'), `the account section still asks for an application: ${JSON.stringify(account)}`);
     await shot(page, '1-admin-settings');
     return `settings saved (${settingsStatus}), application saved (${applicationStatus}); status: ${JSON.stringify(await text(page, '#jellysin-application-status'))}; account: ${JSON.stringify(account)}`;
   },
@@ -114,7 +114,7 @@ const pageChecks = {
     const frame = run.frame();
     await frame.locator('#charts-refresh').click();
     await frame.locator('#chart-artists', { hasText: run.artist }).waitFor({ timeout: wait });
-    for (const id of ['#chart-tracks', '#chart-albums']) require((await text(frame, id)).length > 0, `${id} is empty`);
+    for (const id of ['#chart-tracks', '#chart-albums']) ensure((await text(frame, id)).length > 0, `${id} is empty`);
     await shot(frame, '3-charts', '#overview');
     return `tracks: ${JSON.stringify((await text(frame, '#chart-tracks')).slice(0, 80))}`;
   },
@@ -140,7 +140,7 @@ const pageChecks = {
   'account settings': async () => {
     const frame = run.frame();
     for (const id of ['#scrobbling', '#library-exclusions', '#device-exclusions', '#media-type-exclusions', '#scrobble-log']) {
-      require(await frame.locator(id).isVisible(), `${id} is not visible`);
+      ensure(await frame.locator(id).isVisible(), `${id} is not visible`);
     }
     for (const id of ['#library-exclusions-summary', '#device-exclusions-summary', '#media-type-exclusions-summary']) {
       await frame.locator(id).filter({ hasNotText: /^Loading/ }).waitFor({ timeout: wait });
@@ -187,9 +187,9 @@ const pageChecks = {
     await shot(frame, '9-disconnect-confirmation', '#disconnect-confirmation');
     await frame.locator('#cancel-disconnect').click();
     await frame.locator('#disconnect-confirmation').waitFor({ state: 'hidden', timeout: wait });
-    require(await frame.locator('#disconnect-confirmation').isHidden(), '#disconnect-confirmation is still visible');
+    ensure(await frame.locator('#disconnect-confirmation').isHidden(), '#disconnect-confirmation is still visible');
     const status = await text(frame, '#connection-status');
-    require(status === `Connected as ${run.lastfmUser}`, `the page says ${JSON.stringify(status)}`);
+    ensure(status === `Connected as ${run.lastfmUser}`, `the page says ${JSON.stringify(status)}`);
     return status;
   },
   'administrator scheduled tasks': async context => {
@@ -230,7 +230,7 @@ const pageChecks = {
     const link = lastfmLink(artist);
     await link.waitFor({ state: 'visible', timeout: wait });
     const expected = 'https://www.last.fm/music/' + encodeURIComponent(run.artist).replaceAll('%20', '+');
-    require(await link.getAttribute('href', { timeout: wait }) === expected, `the artist link does not point to ${expected}`);
+    ensure(await link.getAttribute('href', { timeout: wait }) === expected, `the artist link does not point to ${expected}`);
     await shot(artist, '13-artist-link');
     const album = await openDetails(run.albumItemId);
     await lastfmLink(album).waitFor({ state: 'visible', timeout: wait });
@@ -241,7 +241,7 @@ const pageChecks = {
     const page = await context.newPage();
     await page.goto(run.origin + '/JellySin/Lastfm/', { timeout: wait });
     await page.locator('#open-in-jellyfin').waitFor({ state: 'visible', timeout: wait });
-    require(await page.locator('input[type=password]').count() === 0, 'the standalone page has a password input');
+    ensure(await page.locator('input[type=password]').count() === 0, 'the standalone page has a password input');
     await shot(page, '15-outside-jellyfin');
     await page.locator('#open-in-jellyfin-link').click({ timeout: wait });
     await page.waitForURL(run.origin + '/web/index.html#/mypreferencesmenu', { timeout: wait });
@@ -275,7 +275,7 @@ const reviewChecks = {
       maxRedirects: 0,
       timeout: wait,
     });
-    require(response.ok(), `removing the Jellyfin favourite answered HTTP ${response.status()}`);
+    ensure(response.ok(), `removing the Jellyfin favourite answered HTTP ${response.status()}`);
     const row = frame.locator('#removal-list li', { hasText: run.similarLocal });
     const removal = row.filter({ hasText: 'Remove the favourite from Last.fm?' });
     await waitForRemoval(frame, removal);
