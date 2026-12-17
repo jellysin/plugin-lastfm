@@ -1,34 +1,13 @@
-"""Page-check evidence matches the browser runner and is reset on startup failure."""
+"""Page checks require a fresh evidence directory before starting containers."""
 
-import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from test_surface_table import INTEGRATION, page_shots, shots_by_check
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "integration"))
 import page_check  # noqa: E402
-
-
-def evidence_problems(source):
-    screenshots = {f"{name}.png" for name in page_shots(source)}
-    checks = shots_by_check("page_check", source, page_shots)
-    # Match the browser's name.replaceAll(/[^a-z]+/g, '-') before adding the failure prefix and index.
-    failure_slugs = {re.sub(r"[^a-z]+", "-", name) for _, name in checks}
-    evidence_pngs = {name for name in page_check.EVIDENCE_FILES if name.endswith(".png")}
-    problems = []
-    for label, expected, actual in (
-        ("EVIDENCE_FILES", screenshots, evidence_pngs),
-        ("FAILURE_CHECKS", failure_slugs, page_check.FAILURE_CHECKS),
-    ):
-        if not expected:
-            problems.append(f"{label}: no names found in page_check.mjs")
-        problems.extend(f"{label}: missing {name}" for name in sorted(expected - actual))
-        problems.extend(f"{label}: unexpected {name}" for name in sorted(actual - expected))
-    return problems
 
 
 def fail_at_startup(evidence):
@@ -38,40 +17,37 @@ def fail_at_startup(evidence):
 
 
 class EvidenceTests(unittest.TestCase):
-    def test_evidence_names_match_browser_runner(self):
-        source = (INTEGRATION / "page_check.mjs").read_text(encoding="utf-8")
-        self.assertEqual([], evidence_problems(source))
-
-        screenshot = min(name for name in page_check.EVIDENCE_FILES if name.endswith(".png"))
-        slug = min(page_check.FAILURE_CHECKS)
+    def test_refuses_foreign_evidence_without_constructing_containers(self):
         with (
-            patch.object(page_check, "EVIDENCE_FILES", page_check.EVIDENCE_FILES - {screenshot}),
-            patch.object(page_check, "FAILURE_CHECKS", page_check.FAILURE_CHECKS - {slug}),
+            tempfile.TemporaryDirectory() as name,
+            patch.object(page_check, "StandInContainer") as stand_in,
+            patch.object(page_check, "DockerHost") as host,
         ):
-            self.assertEqual(
-                [f"EVIDENCE_FILES: missing {screenshot}", f"FAILURE_CHECKS: missing {slug}"],
-                evidence_problems(source),
-            )
+            evidence = Path(name)
+            settings_result = evidence / "result.json"
+            settings_result.write_text('{"runner": "settings_entry"}', encoding="utf-8")
+            stand_in.return_value.start.side_effect = page_check.SmokeFailure("fixture startup failure")
 
-    def test_early_failure_leaves_only_foreign_entries(self):
-        old = {
-            "result.json", "result-review.json", "11-scheduled-tasks.png", "16-favourite-removal-review.png",
-            "failed-administrator-scheduled-tasks-0.png", "server.log", "stand-in-calls.log", "stand-in-tunnels.log",
-        }
-        foreign = {"notes.log", "result-other-runner.json", "1-user-settings.png", "failed-another-runner-0.png"}
+            with self.assertRaises(page_check.SmokeFailure) as refused:
+                page_check.run("fixture image", Path("fixture.dll"), evidence)
+
+            self.assertEqual([settings_result], list(evidence.iterdir()))
+            self.assertEqual('{"runner": "settings_entry"}', settings_result.read_text(encoding="utf-8"))
+            self.assertIn(str(evidence), str(refused.exception))
+            self.assertIn("new or empty", str(refused.exception))
+            stand_in.assert_not_called()
+            host.assert_not_called()
+
+    def test_refuses_evidence_directory_containing_only_a_subfolder(self):
         with tempfile.TemporaryDirectory() as name:
             evidence = Path(name)
-            for entry in old | foreign:
-                (evidence / entry).touch()
-            nested = evidence / "1-admin-settings.png"
+            nested = evidence / "nested"
             nested.mkdir()
-            (nested / "result-review.json").touch()
 
-            with self.assertRaisesRegex(page_check.SmokeFailure, "fixture startup failure"):
+            with self.assertRaisesRegex(page_check.SmokeFailure, "new or empty"):
                 fail_at_startup(evidence)
 
-            self.assertEqual(foreign | {nested.name}, {entry.name for entry in evidence.iterdir()})
-            self.assertTrue((nested / "result-review.json").is_file())
+            self.assertTrue(nested.is_dir())
 
     def test_missing_and_empty_evidence_directories(self):
         with tempfile.TemporaryDirectory() as name:

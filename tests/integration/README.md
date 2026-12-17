@@ -190,17 +190,18 @@ key, session or signature.
 
 ```sh
 npx --no-install playwright install chromium
+mkdir -p .workingdir/evidence
+evidence="$(mktemp -d .workingdir/evidence/page-check.XXXXXXXX)" &&
 python tests/integration/page_check.py \
   --plugin src/JellySin.Plugin.Lastfm/bin/Release/net10.0/JellySin.Plugin.Lastfm.dll \
-  --server newest --evidence .workingdir/evidence/page-check
+  --server newest --evidence "$evidence"
 ```
 
 It needs Docker, Node with the repository's locked packages and `openssl`. The
 evidence directory receives the screenshots, `result.json` for the pages,
 `result-review.json` for the removal review, the server log, and the stand-in's
-calls and tunnel record. At startup, `page_check.py` clears its previous outputs
-from this directory. Keep it out of the repository. CI runs this check on the
-newest Jellyfin 12.
+calls and tunnel record. Use a new or empty evidence directory for each run
+and keep it out of the repository. CI runs this check on the newest Jellyfin 12.
 
 ## Settings entry and web dialog
 

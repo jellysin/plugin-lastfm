@@ -22,7 +22,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import shutil
 import subprocess
@@ -54,24 +53,6 @@ TICKS_PER_SECOND = 10_000_000
 PLAYED_SECONDS = 36
 PROGRESS_SECONDS = 5
 CALL_SECONDS = 60
-SERVER_LOG = "server.log"
-STAND_IN_LOGS = ("calls.log", "tunnels.log")
-
-# Keep the cleanup allowlist aligned with page_check.mjs. Other runners also write numbered and failed screenshots.
-EVIDENCE_FILES = {
-    SERVER_LOG, *(f"stand-in-{name}" for name in STAND_IN_LOGS), "result.json", "result-review.json",
-    "1-admin-settings.png", "2-connected.png", "3-charts.png", "4-history.png", "5-discovery.png",
-    "6-account-settings.png", "7-delivery-status.png", "8-import-preview.png", "9-disconnect-confirmation.png",
-    "10-playlists.png", "11-scheduled-tasks.png", "12-metadata-downloaders.png", "13-artist-link.png",
-    "14-album-link.png", "15-outside-jellyfin.png", "16-favourite-removal-review.png",
-}
-FAILED_SCREENSHOT = re.compile(r"failed-([a-z-]+)-[0-9]+\.png")
-FAILURE_CHECKS = {
-    "administrator-settings-page", "ordinary-user-connects-through-the-stand-in", "charts", "recent-listens",
-    "one-discovery-result", "account-settings", "delivery-status", "import-preview", "playlist-creation",
-    "disconnect-confirmation", "administrator-scheduled-tasks", "administrator-metadata-downloaders",
-    "artist-and-album-links-to-ast-fm", "page-outside-ellyfin", "favourite-removal-review",
-}
 
 
 class StandInContainer:
@@ -267,8 +248,8 @@ def write_evidence(evidence: Path, host: DockerHost, stand_in: StandInContainer)
     )
     text = log.stdout + log.stderr
     require(stand_in.session not in text, "The server log contains the Last.fm session key.")
-    (evidence / SERVER_LOG).write_text(text, encoding="utf-8")
-    for name in STAND_IN_LOGS:
+    (evidence / "server.log").write_text(text, encoding="utf-8")
+    for name in ("calls.log", "tunnels.log"):
         (evidence / ("stand-in-" + name)).write_text("".join(line + "\n" for line in stand_in.lines(name)), encoding="utf-8")
 
 
@@ -321,13 +302,11 @@ def run_phases(origin: str, stand_in: StandInContainer, state: dict[str, Any], r
 
 
 def prepare_evidence(evidence: Path) -> None:
-    """Remove stale page-check outputs while preserving other directory entries."""
+    """Create the evidence directory if needed and require it to be empty."""
     evidence.mkdir(parents=True, exist_ok=True)
-    for entry in evidence.iterdir():
-        failed = FAILED_SCREENSHOT.fullmatch(entry.name)
-        owned = entry.name in EVIDENCE_FILES or (failed is not None and failed[1] in FAILURE_CHECKS)
-        if owned and (entry.is_symlink() or entry.is_file()):
-            entry.unlink(missing_ok=True)
+    with os.scandir(evidence) as entries:
+        require(next(entries, None) is None,
+                f"Evidence directory {evidence} already contains entries. Pass a new or empty directory with --evidence.")
 
 
 def run(image: str, plugin: Path, evidence: Path) -> None:
@@ -363,7 +342,7 @@ def run(image: str, plugin: Path, evidence: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plugin", type=Path, required=True)
-    parser.add_argument("--evidence", type=Path, required=True, help="Directory for screenshots and logs; keep it out of the repository.")
+    parser.add_argument("--evidence", type=Path, required=True, help="New or empty directory for screenshots and logs.")
     add_server_options(parser)
     args = parser.parse_args()
     try:
