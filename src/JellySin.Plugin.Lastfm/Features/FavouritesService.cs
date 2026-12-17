@@ -55,7 +55,9 @@ public sealed class FavouritesService(MusicApi api, IMusicLibrary library, IMusi
         }
     }
 
-    public async Task<FavouriteReview> SyncAsync(Guid userId, CancellationToken ct)
+    public Task<FavouriteReview> SyncAsync(Guid userId, CancellationToken ct) => SyncWithLocalReadAsync(userId, ct, null);
+
+    internal async Task<FavouriteReview> SyncWithLocalReadAsync(Guid userId, CancellationToken ct, Action? beginLocalRead)
     {
         using var accountOperation = accounts.LinkOperation(userId, ct);
         ct = accountOperation.Token;
@@ -73,6 +75,7 @@ public sealed class FavouritesService(MusicApi api, IMusicLibrary library, IMusi
         var (remoteItems, unresolved) = Resolve(userId, remote.Tracks, ct);
         await RecoverAdditionsAsync(userId, state, remoteItems, ct).ConfigureAwait(false);
         var additions = new List<FavouriteAddition>();
+        beginLocalRead?.Invoke();
         var localItems = library.GetFavourites(userId, ct).ToDictionary(t => t.Id);
         var ids = localItems.Keys.Concat(remoteItems.Keys).Concat(state.Observed.Keys).Distinct().Take(20001).ToArray();
         if (ids.Length > 20000) throw new InvalidOperationException("Favourite reconciliation reached its 20,000-track limit.");
@@ -80,21 +83,7 @@ public sealed class FavouritesService(MusicApi api, IMusicLibrary library, IMusi
         // After the first full pass, a change outside this run's window is reconciled now rather than when the window reaches it.
         var changed = state.LastSync is null ? Enumerable.Empty<Guid>() : Changed(state, localItems, remoteItems).Except(batch.Take(RunTracks)).Order().Take(RunTracks);
         foreach (var id in changed.Concat(batch.Take(RunTracks)))
-        {
-            ct.ThrowIfCancellationRequested();
-            LocalMusic local;
-            try { local = library.Get(userId, id, ct); }
-            catch (KeyNotFoundException) { state.Observed.Remove(id); state.Pending.RemoveAll(p => p.ItemId == id); continue; }
-            if (string.IsNullOrWhiteSpace(local.Track.Artist) || string.IsNullOrWhiteSpace(local.Track.Title))
-            {
-                state.Observed.Remove(id);
-                state.Pending.RemoveAll(p => p.ItemId == id);
-                continue;
-            }
-            // A name collision rejected by the library matcher proves neither a love nor a removal.
-            if (unresolved.Contains(MusicFeatureService.TrackKey(local.Track))) continue;
-            await ReconcileAsync(userId, local, remoteItems.GetValueOrDefault(id), state, additions, ct).ConfigureAwait(false);
-        }
+            await ReconcileTrackAsync(userId, id, remoteItems.GetValueOrDefault(id), unresolved, state, additions, ct).ConfigureAwait(false);
         var complete = batch.Length <= RunTracks;
         state = state with
         {
@@ -108,6 +97,24 @@ public sealed class FavouritesService(MusicApi api, IMusicLibrary library, IMusi
         await store.DeleteAsync(userId, AdditionsKey, ct).ConfigureAwait(false);
         NoteFinished(userId, state, additions, complete, unresolved.Count);
         return Review(state);
+    }
+
+    private async Task ReconcileTrackAsync(Guid userId, Guid itemId, MusicTrack? remoteTrack, HashSet<string> unresolved,
+        FavouriteState state, List<FavouriteAddition> additions, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        LocalMusic? local;
+        try { local = library.Get(userId, itemId, ct); }
+        catch (KeyNotFoundException) { local = null; }
+        if (local is null || string.IsNullOrWhiteSpace(local.Track.Artist) || string.IsNullOrWhiteSpace(local.Track.Title))
+        {
+            state.Observed.Remove(itemId);
+            state.Pending.RemoveAll(p => p.ItemId == itemId);
+            return;
+        }
+        // A name collision rejected by the library matcher proves neither a love nor a removal.
+        if (unresolved.Contains(MusicFeatureService.TrackKey(local.Track))) return;
+        await ReconcileAsync(userId, local, remoteTrack, state, additions, ct).ConfigureAwait(false);
     }
 
     public async Task<FavouriteReview> ReviewRemovalAsync(Guid userId, Guid reviewId, bool apply, CancellationToken ct)
