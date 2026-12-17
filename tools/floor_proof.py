@@ -34,17 +34,25 @@ def load(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def referenced(documents):
-    """Return the release the plugin references the server at, as the runtime list records it."""
+def runtime_dependencies(documents):
+    """Return the dependency list from the runtime document."""
     runtime = documents.get("runtime-dependencies-path") if isinstance(documents, dict) else None
     dependencies = runtime.get("runtimeDependencies") if isinstance(runtime, dict) else None
     if not isinstance(dependencies, list):
         raise ProofError("the runtime list must be a list of dependency objects")
+    return dependencies
+
+
+def referenced(documents):
+    """Return the release the plugin references the server at, as the runtime list records it."""
     listed = []
-    for entry in dependencies:
+    for entry in runtime_dependencies(documents):
         if not isinstance(entry, dict):
             raise ProofError("every runtime dependency entry must be an object")
-        if entry.get("id") == REFERENCE:
+        identifier = entry.get("id")
+        if not isinstance(identifier, str):
+            raise ProofError("every runtime dependency entry must have a string id")
+        if identifier == REFERENCE:
             version = entry.get("version")
             if not isinstance(version, str):
                 raise ProofError(f"the runtime list entry for {REFERENCE} carries no version string")
@@ -63,7 +71,7 @@ def moved(documents, version):
     for entry in runtime["runtimeDependencies"]:
         if not isinstance(entry, dict):
             raise ProofError("every runtime dependency entry must be an object")
-        if entry.get("id") == REFERENCE:
+        if entry["id"] == REFERENCE:
             entry["version"] = version
     locked = changed["nuget-lock-path"]["dependencies"][framework][REFERENCE]
     locked["resolved"], locked["requested"] = version, f"[{version}, )"

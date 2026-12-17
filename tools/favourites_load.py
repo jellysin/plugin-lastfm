@@ -137,7 +137,8 @@ def check_unchanged_runs(runs: list[dict[str, Any]]) -> None:
     for run in runs[1:3]:
         if not isinstance(run, dict):
             raise SmokeFailure("A recorded phase run is not a JSON object.")
-        require(run.get("pendingRemovals") == 0, f"The {run.get('run')} run proposed removals from an unchanged collection.")
+        require("run" in run and "pendingRemovals" in run, "A recorded phase run is missing run or pendingRemovals.")
+        require(run["pendingRemovals"] == 0, f"The {run['run']} run proposed removals from an unchanged collection.")
 
 
 def summary_lines(report: dict[str, Any]) -> list[str]:

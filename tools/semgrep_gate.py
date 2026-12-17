@@ -16,6 +16,7 @@ import shutil
 import subprocess  # nosec B404
 import sys
 import tempfile
+from textwrap import indent
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +61,43 @@ FIXTURE_ORDER_REGEX = (
     r"^\s*(?:(?:\+\+|--)\s*state\b|state(?:\.[A-Za-z_$][\w$]*|\[[^\]]+\])+\s*(?:[-+*/%&|^]?=(?!=)|\+\+|--|"
     r"\.(?:push|pop|shift|unshift|splice|set|delete|clear|add)\()|Object\.assign\(\s*state\b)"
 )
+
+# Each invalid branch is followed by a mapping read in both single-variable and tuple loops.
+EXIT_BRANCHES = (
+    ("if strict:\n    continue", True),
+    ("if strict:\n    continue\nelse:\n    break", True),
+    ("for item in other:\n    continue", True),
+    ("while strict:\n    break", True),
+    ("try:\n    raise ValueError(entry)\nexcept ValueError:\n    pass", True),
+    ("with context:\n    raise ValueError(entry)", True),
+    ("match entry:\n    case _:\n        continue", True),
+    ("def inner():\n    return None", True),
+    ("async def inner():\n    return", True),
+    ("class Inner:\n    raise ValueError(entry)", True),
+    ("log(entry)\ncontinue", False),
+    ("if strict:\n    log(entry)\nbreak", False),
+    ("log(entry)\nraise ValueError(entry)", False),
+    ("log(entry)\nraise", False),
+    ("log(entry)\nreturn None", False),
+    ("log(entry)\nreturn", False),
+)
+
+
+def exit_guard_cases() -> list[str]:
+    """Plant reads after negated guards with direct and nested exits."""
+    lines = []
+    for kind, loop in (("single", "entry in rows"), ("pair", "index, entry in enumerate(rows)")):
+        for number, (branch, marked) in enumerate(EXIT_BRANCHES):
+            lines.extend([
+                f"def exit_{kind}_{number}(rows, other, strict, context, log):",
+                f"    for {loop}:",
+                "        if not isinstance(entry, dict):",
+                indent(branch, "            "),
+                '        entry["name"]' + (f"  # {MARK}" if marked else ""),
+            ])
+    return lines
+
+
 PLANTED = {
     "planted.mjs": "\n".join([
         f"const stateWrite = /{FIXTURE_ORDER_REGEX}/; // {MARK}",
@@ -279,6 +317,7 @@ PLANTED = {
         '        entry["name"]',
         "",
     ]),
+    "exits/planted.py": "\n".join([*exit_guard_cases(), ""]),
     "planted.cs": "\n".join([
         "using System.Text.RegularExpressions;",
         "public static class Planted",
@@ -475,12 +514,13 @@ def self_test(command: list[str]) -> list[str]:
         files = {}
         for name, text in PLANTED.items():
             path = Path(directory) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
             files[str(path)] = text
         findings = run(command, list(files), AUDIT_RULES)
         for path, text in files.items():
             reported = {finding["start"]["line"] for finding in findings if finding["path"] == path}
-            name = Path(path).name
+            name = Path(path).relative_to(directory).as_posix()
             problems += [f"{name}:{line}: planted case not reported" for line in sorted(expected_lines(text) - reported)]
             problems += [f"{name}:{line}: reported but not planted" for line in sorted(reported - expected_lines(text))]
     return problems

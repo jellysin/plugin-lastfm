@@ -132,6 +132,17 @@ class FloorProofTests(unittest.TestCase):
         with self.assertRaisesRegex(ProofError, "every restored dependency graph must be an object"):
             moved(bad_graph, "12.1.0")
 
+    def test_refuses_a_missing_or_non_string_dependency_id_alongside_the_reference(self):
+        for invalid in ({"version": "1.0.0"}, {"id": 42, "version": "1.0.0"}):
+            malformed = documents()
+            malformed["runtime-dependencies-path"]["runtimeDependencies"].append(invalid)
+            with self.subTest(entry=invalid, operation="referenced"):
+                with self.assertRaisesRegex(ProofError, "runtime dependency entry must have a string id"):
+                    referenced(malformed)
+            with self.subTest(entry=invalid, operation="moved"):
+                with self.assertRaisesRegex(ProofError, "runtime dependency entry must have a string id"):
+                    moved(malformed, "12.1.0")
+
 
 if __name__ == "__main__":
     unittest.main()

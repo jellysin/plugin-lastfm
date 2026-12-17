@@ -53,6 +53,13 @@ class FavouritesLoadTests(unittest.TestCase):
         with self.assertRaisesRegex(SmokeFailure, "recorded phase run is not a JSON object"):
             summary_lines({"runs": ["not-an-object"]})
 
+    def test_refuses_missing_unchanged_run_fields(self):
+        for key in ("run", "pendingRemovals"):
+            runs = sample_runs()
+            del runs[1][key]
+            with self.subTest(key=key), self.assertRaisesRegex(SmokeFailure, "missing run or pendingRemovals"):
+                check_unchanged_runs(runs)
+
 
 if __name__ == "__main__":
     unittest.main()
