@@ -1,3 +1,5 @@
+using System.Text.Json;
+using JellySin.Plugin.Lastfm.Features;
 using JellySin.Plugin.Lastfm.Tests.Core;
 
 namespace JellySin.Plugin.Lastfm.Tests.Features;
@@ -6,6 +8,148 @@ public sealed class FavouritesFollowUpTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
+
+    [Fact]
+    public async Task ReconnectCancelsTheHeldRunAndItsWaitingFollowUp()
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync();
+        var user = f.Core.UserId;
+        var stored = await f.Favourites.SetEnabledAsync(user, true, Ct);
+        f.AddLocal("Liked before reconnecting", favourite: true);
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        f.Library.AfterGetFavourites = _ =>
+        {
+            if (read.TrySetResult()) Assert.True(release.Wait(Limit, Ct));
+        };
+
+        var first = f.Runs.SyncAsync(user, Ct);
+        await read.Task.WaitAsync(Limit, Ct);
+        var waiting = f.Runs.SyncAsync(user, Ct);
+        int callsAfterReconnect;
+        try
+        {
+            await ReconnectAsync(f);
+            callsAfterReconnect = f.Core.Client.Calls.Count;
+        }
+        finally { release.Set(); }
+
+        var reviews = await Task.WhenAll(first, waiting).WaitAsync(Limit, Ct);
+        Assert.Equal(callsAfterReconnect, f.Core.Client.Calls.Count);
+        Assert.Empty(f.FavouriteLog.Lines);
+        Assert.False(f.Runs.IsRunning(user));
+        Assert.All(reviews, review =>
+        {
+            Assert.Equal(stored.Enabled, review.Enabled);
+            Assert.Equal(stored.LastSync, review.LastSync);
+            Assert.Equal(stored.Status, review.Status);
+            Assert.Equal(stored.Pending, review.Pending);
+        });
+    }
+
+    [Fact]
+    public async Task RequestsAfterReconnectShareOneRunOnTheRenewedConnection()
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync();
+        var user = f.Core.UserId;
+        await f.Favourites.SetEnabledAsync(user, true, Ct);
+        f.AddLocal("Liked before reconnecting", favourite: true);
+        var later = f.AddLocal("Liked after reconnecting");
+        var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var nextRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var firstRelease = new ManualResetEventSlim();
+        using var nextRelease = new ManualResetEventSlim();
+        f.Library.AfterGetFavourites = _ =>
+        {
+            if (firstRead.TrySetResult()) Assert.True(firstRelease.Wait(Limit, Ct));
+            else if (nextRead.TrySetResult()) Assert.True(nextRelease.Wait(Limit, Ct));
+        };
+
+        var first = f.Runs.SyncAsync(user, Ct);
+        await firstRead.Task.WaitAsync(Limit, Ct);
+        var waiting = f.Runs.SyncAsync(user, Ct);
+        Task<FavouriteReview> second;
+        Task<FavouriteReview> third;
+        try
+        {
+            await ReconnectAsync(f);
+            f.Library.SetFavourite(user, later.Id, true, Ct);
+            second = f.Runs.SyncAsync(user, Ct);
+            third = f.Runs.SyncAsync(user, Ct);
+        }
+        finally { firstRelease.Set(); }
+
+        try
+        {
+            await nextRead.Task.WaitAsync(Limit, Ct);
+            Assert.True(f.Runs.IsRunning(user));
+            Assert.False(second.IsCompleted);
+            Assert.False(third.IsCompleted);
+            Assert.Null((await first.WaitAsync(Limit, Ct)).LastSync);
+            Assert.Null((await waiting.WaitAsync(Limit, Ct)).LastSync);
+        }
+        finally { nextRelease.Set(); }
+
+        foreach (var request in new[] { second, third })
+        {
+            Assert.NotNull((await request.WaitAsync(Limit, Ct)).LastSync);
+            var love = Assert.Single(f.Core.Client.Calls, call => call.Method == "track.love" && call.Values["track"] == later.Track.Title);
+            Assert.Equal("renewed-test-session", love.Session);
+        }
+        Assert.False(f.Runs.IsRunning(user));
+        Assert.Single(f.FavouriteLog.Lines);
+    }
+
+    [Fact]
+    public async Task DisconnectReturnsTheClearedStoredReview()
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync();
+        var user = f.Core.UserId;
+        await f.Favourites.SetEnabledAsync(user, true, Ct);
+        f.AddLocal("Liked before disconnecting", favourite: true);
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        f.Library.AfterGetFavourites = _ =>
+        {
+            if (read.TrySetResult()) Assert.True(release.Wait(Limit, Ct));
+        };
+
+        var first = f.Runs.SyncAsync(user, Ct);
+        await read.Task.WaitAsync(Limit, Ct);
+        var waiting = f.Runs.SyncAsync(user, Ct);
+        try { await f.Core.Accounts.DisconnectAsync(user, Ct); }
+        finally { release.Set(); }
+
+        var reviews = await Task.WhenAll(first, waiting).WaitAsync(Limit, Ct);
+        Assert.All(reviews, review =>
+        {
+            Assert.False(review.Enabled);
+            Assert.Null(review.LastSync);
+            Assert.Null(review.Status);
+            Assert.Empty(review.Pending);
+        });
+        Assert.False(f.Runs.IsRunning(user));
+        Assert.Equal(2, f.Core.Client.Calls.Count);
+    }
+
+    private static async Task ReconnectAsync(FeatureFixture f)
+    {
+        var user = f.Core.UserId;
+        var previous = f.Core.Accounts.GetOperationToken(user);
+        f.Core.Client.Handler = (method, parameters, session) => method switch
+        {
+            "auth.getSession" => JsonDocument.Parse("""{"session":{"name":"TestListener","key":"renewed-test-session"}}"""),
+            "track.love" => JsonDocument.Parse("{}"),
+            _ => f.Respond(method, parameters, session),
+        };
+        await f.Core.ApproveAsync(user);
+        await f.Core.Accounts.FinishAsync(user, Ct);
+        Assert.True(previous.IsCancellationRequested);
+        Assert.False(f.Core.Accounts.GetOperationToken(user).IsCancellationRequested);
+    }
 
     [Fact]
     public async Task RequestAfterLocalReadSendsNewFavouriteBeforeAnswering()

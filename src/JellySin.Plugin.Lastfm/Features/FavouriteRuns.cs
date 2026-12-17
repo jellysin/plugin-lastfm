@@ -31,8 +31,11 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
         RunResult result = default;
         try { result = await run.Completion.WaitAsync(RequestWait, clock, request).ConfigureAwait(false); }
         catch (TimeoutException) { }
-        if (result.Failure is { } failure) ExceptionDispatchInfo.Capture(failure).Throw();
-        if (result.Review is { } review) return review;
+        if (!run.AccountToken.IsCancellationRequested)
+        {
+            if (result.Failure is { } failure) ExceptionDispatchInfo.Capture(failure).Throw();
+            if (result.Review is { } review) return review;
+        }
         return await favourites.GetReviewAsync(userId, request).ConfigureAwait(false);
     }
 
@@ -73,16 +76,14 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
     private async Task StopAsync(Guid userId, CancellationToken request)
     {
         Run run;
-        Task completion;
         lock (gate)
         {
             if (!runs.TryGetValue(userId, out var current)) return;
             run = current;
             run.StopRequested = true;
-            completion = (run.FollowUp ?? run).Completion;
         }
         run.Cancel();
-        await completion.WaitAsync(request).ConfigureAwait(false);
+        await run.Completion.WaitAsync(request).ConfigureAwait(false);
     }
 
     private Run StartOrJoin(Guid userId)
@@ -97,36 +98,48 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
     // Called under the gate.
     private Run? TryStartOrJoin(Guid userId)
     {
-        if (runs.TryGetValue(userId, out var existing))
-        {
-            if (!existing.LocalReadStarted || existing.StopRequested) return existing;
-            return existing.FollowUp ??= Schedule(userId, existing.Completion);
-        }
-        if (runs.Count >= MaximumRuns) return null;
-        var run = Schedule(userId, previous: null);
+        if (!runs.TryGetValue(userId, out var active) && runs.Count >= MaximumRuns) return null;
+        var account = favourites.GetAccountOperationToken(userId);
+        if (active is not null) return SelectRun(active, account);
+
+        var run = new Run(account);
         runs.Add(userId, run);
+        Start(userId, run);
         return run;
     }
 
-    private Run Schedule(Guid userId, Task? previous)
+    // Called under the gate. A waiting run starts only when promoted by Finish.
+    private static Run SelectRun(Run active, CancellationToken account)
     {
-        var run = new Run();
-        // The reconciliation matches the library synchronously; it must not run on the caller's thread.
-        _ = Task.Run(() => ExecuteAsync(userId, run, previous), CancellationToken.None);
-        return run;
+        if (active.AccountToken == account &&
+            (!active.LocalReadStarted || active.StopRequested || account.IsCancellationRequested))
+            return active;
+
+        var waiting = active.FollowUp;
+        if (waiting is not null && waiting.AccountToken == account) return waiting;
+
+        var followUp = new Run(account);
+        waiting?.EndWithoutStarting();
+        active.FollowUp = followUp;
+        return followUp;
     }
 
-    private async Task ExecuteAsync(Guid userId, Run run, Task? previous)
+    private void Start(Guid userId, Run run)
+    {
+        // The reconciliation matches the library synchronously; it must not run on the caller's thread.
+        _ = Task.Run(() => ExecuteAsync(userId, run), CancellationToken.None);
+    }
+
+    private async Task ExecuteAsync(Guid userId, Run run)
     {
         RunResult result = default;
         try
         {
-            if (previous is not null) await previous.ConfigureAwait(false);
             lock (gate)
-                if (disposed || run.StopRequested) return;
+                if (disposed || run.StopRequested || run.AccountToken.IsCancellationRequested) return;
 
             result = await ReconcileAsync(userId, run).ConfigureAwait(false);
-            if (result.Failure is { } failure and not NotConnectedException)
+            if (!run.Token.IsCancellationRequested && result.Failure is { } failure and not NotConnectedException)
                 await NoteFailureAsync(userId, failure, run.Token).ConfigureAwait(false);
         }
         catch (Exception exception)
@@ -165,17 +178,20 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
         run.CloseCancellation();
         lock (gate)
         {
-            if (run.FollowUp is { } next)
+            var next = run.FollowUp;
+            var stopped = disposed || run.StopRequested;
+            if (next is not null && !stopped && !next.AccountToken.IsCancellationRequested)
             {
-                next.StopRequested = run.StopRequested;
                 runs[userId] = next;
+                Start(userId, next);
             }
             else
             {
+                next?.EndWithoutStarting();
                 runs.Remove(userId);
                 if (disposed && runs.Count == 0) slots.Dispose();
             }
-            run.End(result);
+            run.End(stopped ? default : result);
         }
     }
 
@@ -195,12 +211,18 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
     private sealed class Run
     {
         private readonly object sync = new();
-        private readonly CancellationTokenSource source = new();
+        private readonly CancellationTokenSource source;
         private readonly TaskCompletionSource<RunResult> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private bool ended;
 
-        public Run() => Token = source.Token;
+        public Run(CancellationToken account)
+        {
+            AccountToken = account;
+            source = CancellationTokenSource.CreateLinkedTokenSource(account);
+            Token = source.Token;
+        }
 
+        public CancellationToken AccountToken { get; }
         public CancellationToken Token { get; }
 
         // These three members are accessed only under the coordinator's gate.
@@ -226,5 +248,11 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
         }
 
         public void End(RunResult result) => completion.SetResult(result);
+
+        public void EndWithoutStarting()
+        {
+            CloseCancellation();
+            End(default);
+        }
     }
 }

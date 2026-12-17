@@ -366,7 +366,8 @@ page does not stop the run. Switching the feature off, a change of the Last.fm
 connection and a server stop do; a request that still waits for a stopped run
 answers with the stored state. Requests and the **Reconcile Last.fm favourites**
 scheduled task share the current run until it starts reading the user's Jellyfin
-favourites. Later requests share one follow-up run that starts after it finishes.
+favourites. Later requests on the same connection share one follow-up run that
+starts after the current run finishes. Reconnecting cancels waiting runs too.
 
 A run handles at most 200 tracks in id order, and the scheduled task starts one
 every five minutes by default, so a large collection takes several runs to reconcile. Once a
