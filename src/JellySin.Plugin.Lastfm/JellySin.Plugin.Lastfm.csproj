@@ -4,6 +4,7 @@
     <AssemblyName>JellySin.Plugin.Lastfm</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="JellySin.Plugin.Lastfm.Tests" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Jellyfin.Controller" Version="12.4.0" PrivateAssets="all" ExcludeAssets="runtime" />
     <EmbeddedResource Include="Web/**/*" />

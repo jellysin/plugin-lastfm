@@ -25,9 +25,12 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
     }
 
     /// <summary>Waits for the selected run within the request budget and falls back to the stored state on timeout.</summary>
-    public async Task<FavouriteReview> SyncAsync(Guid userId, CancellationToken request)
+    public async Task<FavouriteReview> SyncAsync(Guid userId, CancellationToken request) =>
+        await SyncForAccountAsync(userId, favourites.GetAccountOperationToken(userId), request).ConfigureAwait(false);
+
+    internal async Task<FavouriteReview> SyncForAccountAsync(Guid userId, CancellationToken account, CancellationToken request)
     {
-        var run = StartOrJoin(userId);
+        var run = StartOrJoin(userId, account);
         RunResult result = default;
         try { result = await run.Completion.WaitAsync(RequestWait, clock, request).ConfigureAwait(false); }
         catch (TimeoutException) { }
@@ -52,12 +55,13 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
 
     /// <summary>Waits for the selected run; the token ends the waiting, not the run.</summary>
     public async Task RunToEndAsync(Guid userId, CancellationToken ct) =>
-        await StartOrJoin(userId).Completion.WaitAsync(ct).ConfigureAwait(false);
+        await StartOrJoin(userId, favourites.GetAccountOperationToken(userId)).Completion.WaitAsync(ct).ConfigureAwait(false);
 
     /// <summary>Selects a run without waiting; false when the user limit is reached or the server stops.</summary>
     public bool TryStart(Guid userId)
     {
-        lock (gate) return !disposed && TryStartOrJoin(userId) is not null;
+        var account = favourites.GetAccountOperationToken(userId);
+        lock (gate) return !disposed && TryStartOrJoin(userId, account) is not null;
     }
 
     public void Dispose()
@@ -86,20 +90,19 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
         await run.Completion.WaitAsync(request).ConfigureAwait(false);
     }
 
-    private Run StartOrJoin(Guid userId)
+    private Run StartOrJoin(Guid userId, CancellationToken account)
     {
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            return TryStartOrJoin(userId) ?? throw new InvalidOperationException("Too many favourite synchronizations are waiting.");
+            return TryStartOrJoin(userId, account) ?? throw new InvalidOperationException("Too many favourite synchronizations are waiting.");
         }
     }
 
-    // Called under the gate.
-    private Run? TryStartOrJoin(Guid userId)
+    // Read the account token before taking the gate because account cancellation can call Finish inline.
+    private Run? TryStartOrJoin(Guid userId, CancellationToken account)
     {
         if (!runs.TryGetValue(userId, out var active) && runs.Count >= MaximumRuns) return null;
-        var account = favourites.GetAccountOperationToken(userId);
         if (active is not null) return SelectRun(active, account);
 
         var run = new Run(account);
@@ -111,11 +114,18 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
     // Called under the gate. A waiting run starts only when promoted by Finish.
     private static Run SelectRun(Run active, CancellationToken account)
     {
+        var waiting = active.FollowUp;
+        // A reconnect may have selected newer work since this caller read the account token.
+        if (account.IsCancellationRequested)
+        {
+            if (waiting?.AccountToken is { IsCancellationRequested: false } waitingAccount) account = waitingAccount;
+            else if (!active.AccountToken.IsCancellationRequested) account = active.AccountToken;
+        }
+
         if (active.AccountToken == account &&
             (!active.LocalReadStarted || active.StopRequested || account.IsCancellationRequested))
             return active;
 
-        var waiting = active.FollowUp;
         if (waiting is not null && waiting.AccountToken == account) return waiting;
 
         var followUp = new Run(account);

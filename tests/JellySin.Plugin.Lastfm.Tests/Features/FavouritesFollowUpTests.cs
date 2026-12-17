@@ -10,6 +10,111 @@ public sealed class FavouritesFollowUpTests
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
     [Fact]
+    public async Task IsRunningCanAnswerWhileTryStartWaitsForAccountCancellation()
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync().WaitAsync(Limit, Ct);
+        var user = f.Core.UserId;
+        var ct = Ct;
+        var cancelling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var starting = new TaskCompletionSource<Thread>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        using var registration = f.Core.Accounts.GetOperationToken(user).Register(() =>
+        {
+            cancelling.SetResult();
+            Assert.True(release.Wait(Limit, ct), "The cancellation callback was never released.");
+        });
+
+        var disconnect = Task.Run(() => f.Core.Accounts.DisconnectAsync(user, ct), ct);
+        Task? start = null;
+        Task<bool>? status = null;
+        try
+        {
+            await cancelling.Task.WaitAsync(Limit, ct);
+            start = Task.Factory.StartNew(() =>
+            {
+                starting.SetResult(Thread.CurrentThread);
+                f.Runs.TryStart(user);
+            }, ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+            var thread = await starting.Task.WaitAsync(Limit, ct);
+            var checkBound = TimeSpan.FromSeconds(2);
+            // This thread has no other waits between signalling and trying to start.
+            Assert.True(SpinWait.SpinUntil(() => thread.ThreadState.HasFlag(ThreadState.WaitSleepJoin), checkBound),
+                "TryStart did not reach the account lock.");
+            status = Task.Run(() => f.Runs.IsRunning(user), ct);
+            Assert.True(await Task.WhenAny(status, Task.Delay(checkBound, ct)) == status,
+                "IsRunning waited for the account cancellation callback.");
+            Assert.False(await status.WaitAsync(checkBound, ct));
+        }
+        finally
+        {
+            release.Set();
+            await Task.WhenAll(disconnect, start ?? Task.CompletedTask, status ?? Task.CompletedTask).WaitAsync(Limit, ct);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StaleRequestJoinsTheRenewedRun(bool waitForPromotion)
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync().WaitAsync(Limit, Ct);
+        var user = f.Core.UserId;
+        var staleAccount = f.Core.Accounts.GetOperationToken(user);
+        // The stale token differs from both the held run's token and the renewed run's token.
+        await ReconnectAsync(f).WaitAsync(Limit, Ct);
+        await f.Favourites.SetEnabledAsync(user, true, Ct).WaitAsync(Limit, Ct);
+        var track = f.AddLocal("Liked across reconnects", favourite: true);
+        var oldRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var oldRelease = new ManualResetEventSlim();
+        f.Library.AfterGetFavourites = _ =>
+        {
+            if (oldRead.TrySetResult()) Assert.True(oldRelease.Wait(Limit, Ct));
+        };
+
+        var old = f.Runs.SyncAsync(user, Ct);
+        try
+        {
+            await oldRead.Task.WaitAsync(Limit, Ct);
+            await ReconnectAsync(f).WaitAsync(Limit, Ct);
+            f.Core.Client.AsyncHandler = async (method, _, ct) =>
+            {
+                if (method != "user.getLovedTracks") return JsonDocument.Parse("{}");
+                newRead.TrySetResult();
+                await newRelease.Task.WaitAsync(Limit, ct);
+                return FeatureFixture.Page("lovedtracks", []);
+            };
+
+            var live = f.Runs.SyncAsync(user, Ct);
+            if (waitForPromotion)
+            {
+                oldRelease.Set();
+                await newRead.Task.WaitAsync(Limit, Ct);
+            }
+
+            var stale = f.Runs.SyncForAccountAsync(user, staleAccount, Ct);
+            oldRelease.Set();
+            newRelease.TrySetResult();
+            await old.WaitAsync(Limit, Ct);
+            var review = await live.WaitAsync(Limit, Ct);
+            Assert.NotNull(review.LastSync);
+            Assert.Same(review, await stale.WaitAsync(Limit, Ct));
+            Assert.Single(f.FavouriteLog.Lines);
+            var love = Assert.Single(f.Core.Client.Calls, call => call.Method == "track.love" && call.Values["track"] == track.Track.Title);
+            Assert.Equal("renewed-test-session", love.Session);
+        }
+        finally
+        {
+            oldRelease.Set();
+            newRelease.TrySetResult();
+        }
+    }
+
+    [Fact]
     public async Task ReconnectCancelsTheHeldRunAndItsWaitingFollowUp()
     {
         using var f = new FeatureFixture();
