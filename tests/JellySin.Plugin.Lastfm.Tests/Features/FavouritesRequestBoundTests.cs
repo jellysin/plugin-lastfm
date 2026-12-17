@@ -58,8 +58,10 @@ public sealed class FavouritesRequestBoundTests
         Assert.True(runs.IsRunning(f.Core.UserId));
         Assert.Null(review.LastSync);
 
+        // Join the held run before it can finish and a new run can start.
+        var ended = runs.RunToEndAsync(f.Core.UserId, Ct);
         release.Set();
-        await runs.RunToEndAsync(f.Core.UserId, Ct);
+        await ended.WaitAsync(TimeSpan.FromSeconds(10), Ct);
 
         var finished = await f.Favourites.GetReviewAsync(f.Core.UserId, Ct);
         Assert.NotNull(finished.LastSync);
@@ -162,8 +164,9 @@ public sealed class FavouritesRequestBoundTests
         await matching.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         Assert.Null(review.Status);
 
+        var ended = runs.RunToEndAsync(f.Core.UserId, Ct);
         release.Set();
-        await runs.RunToEndAsync(f.Core.UserId, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await ended.WaitAsync(TimeSpan.FromSeconds(10), Ct);
 
         var stored = await f.Favourites.GetReviewAsync(f.Core.UserId, Ct);
         Assert.Equal("The last synchronization did not finish. Synchronize again.", stored.Status);
