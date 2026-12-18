@@ -11,6 +11,7 @@ self-hosted-runner:
 # actionlint v1.7.12 does not know the concurrency key `queue` (values single and max,
 # documented at docs.github.com, "Control the concurrency of workflows and jobs").
 # Only that message, only in the recovery workflow; delete once actionlint accepts it.
+# exception: category B, expires 2026-12-21 (tests/python/test_actionlint_exceptions.py fails after it)
 paths:
   .github/workflows/recover-release.yml:
     ignore:
