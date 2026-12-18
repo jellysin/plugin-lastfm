@@ -147,8 +147,8 @@ def scope_violations(text):
     if not re.search(r"(?m)^    timeout-minutes: [1-9][0-9]*$", text):
         wrong.append("bounded job duration")
     if block(lines, "concurrency:") != [
-        "  # One queue per tag, so a recovery for another tag never replaces a pending one.",
-        "  group: recover-release-${{ inputs.tag }}", "  cancel-in-progress: false",
+        "  # One queue per ref and tag: a recovery for another tag, or a dispatch from another ref, never replaces a pending one.",
+        "  group: recover-release-${{ github.ref }}-${{ inputs.tag }}", "  cancel-in-progress: false",
     ] or not re.search(
         r"(?m)^      group: publish-refs/tags/\$\{\{ inputs\.tag \}\}\n      cancel-in-progress: false$", text
     ):
@@ -221,11 +221,10 @@ class RecoveryWorkflowTests(unittest.TestCase):
             ("refs/heads/main", "refs/heads/feature", "one job guarded to main"),
             ("jobs:\n", "jobs:\n  extra:\n    runs-on: ubuntu-24.04\n", "one job guarded to main"),
             ("timeout-minutes: 15", "timeout-minutes: 0", "bounded job duration"),
-            ("group: recover-release-${{ inputs.tag }}", "group: recover-release", "one recovery at a time per tag and shared publication group for the tag"),
+            ("group: recover-release-${{ github.ref }}-${{ inputs.tag }}", "group: recover-release", "one recovery at a time per tag and shared publication group for the tag"),
+            ("group: recover-release-${{ github.ref }}-${{ inputs.tag }}", "group: recover-release-${{ inputs.tag }}", "one recovery at a time per tag and shared publication group for the tag"),
             ("group: publish-refs/tags/", "group: another-publication-", "one recovery at a time per tag and shared publication group for the tag"),
             ("\n          token: ${{ github.token }}", "\n          token: ${{ github.actor }}", "publisher receives the built-in token"),
-            ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/checkout@main", "every remote action pinned to a full commit SHA"),
-            ("actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", "actions/download-artifact@v8", "every remote action pinned to a full commit SHA"),
             ("token: ${{ github.token }}", "token: ${{ secrets.RELEASE_TOKEN }}", "only the built-in token"),
             ("actions/download-artifact@", "actions/attest@", "only the expected recovery actions and scripts"),
             ("actions/download-artifact@", "jellysin/release-helper/actions/package@", "only the expected recovery actions and scripts"),
@@ -238,6 +237,13 @@ class RecoveryWorkflowTests(unittest.TestCase):
                 self.assertIn(old, self.recovery)
                 planted = self.recovery.replace(old, new, 1)
                 self.assertIn(expected, scope_violations(planted) + execution_violations(planted, self.release))
+
+        for action, mutable in (("actions/checkout", "main"), (DOWNLOAD, "v8")):
+            with self.subTest(unpinned=action):
+                current = re.search(rf"{re.escape(action)}@[0-9a-f]{{40}}", self.recovery)
+                self.assertIsNotNone(current, action)
+                planted = self.recovery.replace(current[0], f"{action}@{mutable}", 1)
+                self.assertIn("every remote action pinned to a full commit SHA", execution_violations(planted, self.release))
 
         pinned = re.search(rf"{re.escape(PUBLISH)}@([0-9a-f]{{40}})", self.release)[1]
         planted = self.recovery.replace(pinned, ("0" if pinned[0] != "0" else "1") + pinned[1:], 1)

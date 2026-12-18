@@ -12,8 +12,8 @@ on:
         type: string
 permissions: {}
 concurrency:
-  # One queue per tag, so a recovery for another tag never replaces a pending one.
-  group: recover-release-${{ inputs.tag }}
+  # One queue per ref and tag: a recovery for another tag, or a dispatch from another ref, never replaces a pending one.
+  group: recover-release-${{ github.ref }}-${{ inputs.tag }}
   cancel-in-progress: false
 jobs:
   publish:

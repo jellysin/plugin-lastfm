@@ -229,6 +229,7 @@ tag and the ID of the failed Release run for that tag while its signed artifact 
 Recovery verifies and publishes the saved files without changing their bytes or the tag.
 `build-signed.yml` keeps the signed artifact for one day, so start recovery within that day.
 After it expires, recovery cannot run; fix the cause and release the next patch version instead.
+Recovery shares the publication queue of the Release workflow for the same tag, so dispatch it only while no Release retry for that tag is waiting; otherwise the waiting retry is replaced.
 
 The first release, `0.1.0`, was published this way on 2026-10-17; the record is
 `docs/validation/release-0.1.0.md`. Each later release has its record next to it, such
