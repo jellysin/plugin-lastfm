@@ -95,12 +95,12 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
     // Called outside the gate: account cancellation can call Finish inline, so tokens are read here.
     // A reconnect after a read renews the account; read again and use the renewed token.
     // Disconnected when the account stays cancelled: no work is accepted for it.
-    private Run? TrySelect(Guid userId, CancellationToken account, out FavouriteStart start)
+    private Run? TrySelect(Guid userId, CancellationToken read, out FavouriteStart start)
     {
         start = FavouriteStart.Disconnected;
         for (var attempt = 0; attempt <= AccountRereads; attempt++)
         {
-            if (attempt > 0) account = favourites.GetAccountOperationToken(userId);
+            var account = attempt == 0 ? read : favourites.GetAccountOperationToken(userId);
             if (account.IsCancellationRequested) continue;
             lock (gate)
             {
@@ -111,6 +111,8 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
                 return run;
             }
         }
+        // A stopping server outranks a disconnected account.
+        lock (gate) if (disposed) start = FavouriteStart.Stopped;
         return null;
     }
 
@@ -151,7 +153,7 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
 
         if (waiting is not null && waiting.AccountToken == account) return waiting;
 
-        var followUp = new Run(account);
+        var followUp = new Run(account) { IsFollowUp = true };
         waiting?.EndWithoutStarting();
         active.FollowUp = followUp;
         return followUp;
@@ -187,6 +189,8 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
     {
         try
         {
+            // Last.fm can reject the session during the earlier run without cancelling the token.
+            if (run.IsFollowUp && await favourites.NeedsReconnectAsync(userId, run.Token).ConfigureAwait(false)) return default;
             await slots.WaitAsync(run.Token).ConfigureAwait(false);
             try
             {
@@ -257,6 +261,7 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
 
         public CancellationToken AccountToken { get; }
         public CancellationToken Token { get; }
+        public bool IsFollowUp { get; init; }
 
         // These three members are accessed only under the coordinator's gate.
         public bool LocalReadStarted { get; set; }

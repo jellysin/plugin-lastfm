@@ -262,6 +262,46 @@ public sealed class FavouritesFollowUpTests
     }
 
     [Fact]
+    public async Task AFollowUpDoesNotRunOnceTheAccountNeedsReconnecting()
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync().WaitAsync(Limit, Ct);
+        var user = f.Core.UserId;
+        await f.Favourites.SetEnabledAsync(user, true, Ct).WaitAsync(Limit, Ct);
+        var reads = 0;
+        var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        f.Library.AfterGetFavourites = ct =>
+        {
+            Interlocked.Increment(ref reads);
+            if (firstRead.TrySetResult()) Assert.True(release.Wait(Limit, ct));
+        };
+
+        var first = f.Runs.SyncAsync(user, Ct);
+        await firstRead.Task.WaitAsync(Limit, Ct);
+        var followUp = f.Runs.SyncAsync(user, Ct);
+        // A rejected session marks the account without cancelling the work token.
+        await f.Core.Accounts.MarkReconnectAsync(user, Ct).WaitAsync(Limit, Ct);
+        await f.Runs.ReleaseToEndAsync(user, release, Ct);
+        await Task.WhenAll(first, followUp).WaitAsync(Limit, Ct);
+
+        Assert.Equal(1, Volatile.Read(ref reads));
+        Assert.False(f.Runs.IsRunning(user));
+    }
+
+    [Fact]
+    public async Task AStoppingServerOutranksADisconnectedAccount()
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync().WaitAsync(Limit, Ct);
+        var user = f.Core.UserId;
+        await f.Core.Accounts.DisconnectAsync(user, Ct).WaitAsync(Limit, Ct);
+        f.Runs.Dispose();
+
+        Assert.Equal(FavouriteStart.Stopped, f.Runs.TryStart(user));
+    }
+
+    [Fact]
     public async Task RequestWithATokenFromBeforeAReconnectSyncsOnTheRenewedConnection()
     {
         using var f = new FeatureFixture();

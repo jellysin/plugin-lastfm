@@ -30,6 +30,9 @@ public sealed class FavouritesService(MusicApi api, IMusicLibrary library, IMusi
 
     internal CancellationToken GetAccountOperationToken(Guid userId) => accounts.GetOperationToken(userId);
 
+    internal async Task<bool> NeedsReconnectAsync(Guid userId, CancellationToken ct) =>
+        await accounts.GetAsync(userId, ct).ConfigureAwait(false) is not { NeedsReconnect: false };
+
     public async Task<FavouriteReview> SetEnabledAsync(Guid userId, bool enabled, CancellationToken ct)
     {
         using var accountOperation = accounts.LinkOperation(userId, ct);
