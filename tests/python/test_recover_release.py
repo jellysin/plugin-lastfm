@@ -47,7 +47,7 @@ JOB_LAYOUT = {
     "concurrency": (("value", rf"(?:group|cancel-in-progress): {VALUE}"),),
     "permissions": (("value", r"(?:actions|attestations|contents|id-token|issues|pull-requests): (?:read|write)"),),
     "secrets": (("value", rf"(?:LASTFM_API_KEY|LASTFM_SHARED_SECRET): {VALUE}"),),
-    "env": (("value", rf"(?:GH_TOKEN|RELEASE_TAG|RELEASE_RUN_ID): {VALUE}"),),
+    "env": (("value", rf"(?:DISPATCH_REF|GH_TOKEN|RELEASE_TAG|RELEASE_RUN_ID): {VALUE}"),),
     "with": (("value", rf"(?:directory|fetch-depth|github-token|name|path|persist-credentials|ref|run-id|"
                rf"signer-workflow|source-ref|sparse-checkout|tag|token|verified-tag-recovery): {VALUE}"),),
 }
@@ -314,12 +314,15 @@ class RecoveryWorkflowTests(unittest.TestCase):
         first = job_steps(self.recovery)[0][0]
         self.assertEqual(VALIDATE, step_value(first, "name"))
         with tempfile.TemporaryDirectory() as directory:
-            for tag, run_id, expected in (
-                ("v0.6.0", "50116254697", 0), ("main", "123", 1), ("v00.6.0", "123", 1),
-                ("v0.6.0-rc.1", "123", 1), ("v0.6.0\n", "123", 1), ("v0.6.0", "12 3", 1), ("v0.6.0", "", 1),
+            for tag, run_id, ref, expected in (
+                ("v0.6.0", "50116254697", "refs/heads/main", 0), ("main", "123", "refs/heads/main", 1),
+                ("v00.6.0", "123", "refs/heads/main", 1), ("v0.6.0-rc.1", "123", "refs/heads/main", 1),
+                ("v0.6.0\n", "123", "refs/heads/main", 1), ("v0.6.0", "12 3", "refs/heads/main", 1),
+                ("v0.6.0", "", "refs/heads/main", 1), ("v0.6.0", "123", "refs/heads/Main", 1),
+                ("v0.6.0", "123", "refs/heads/main-copy", 1), ("v0.6.0", "123", "", 1),
             ):
-                with self.subTest(tag=tag, run_id=run_id):
-                    result = bash(script_body(first), directory, RELEASE_TAG=tag, RELEASE_RUN_ID=run_id)
+                with self.subTest(tag=tag, run_id=run_id, ref=ref):
+                    result = bash(script_body(first), directory, RELEASE_TAG=tag, RELEASE_RUN_ID=run_id, DISPATCH_REF=ref)
                     self.assertEqual(expected, result.returncode, result.stderr)
 
 

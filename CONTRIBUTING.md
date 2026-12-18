@@ -230,6 +230,7 @@ Recovery verifies and publishes the saved files without changing their bytes or 
 `build-signed.yml` keeps the signed artifact for one day, so start recovery within that day.
 After it expires, recovery cannot run; fix the cause and release the next patch version instead.
 Recovery shares the publication queue of the Release workflow for the same tag, so dispatch it only while no Release retry for that tag is waiting; otherwise the waiting retry is replaced.
+A Release dispatch for the tag can likewise replace a waiting recovery; dispatch the recovery again while the signed artifact is still available.
 
 The first release, `0.1.0`, was published this way on 2026-10-17; the record is
 `docs/validation/release-0.1.0.md`. Each later release has its record next to it, such
