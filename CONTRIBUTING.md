@@ -227,6 +227,8 @@ and `sbom.spdx.json`, each paired with a `.sigstore.json` bundle for eight files
 If the publish job fails, dispatch `recover-release.yml` on `main` with the original
 tag and the ID of the failed Release run for that tag while its signed artifact is still available.
 Recovery verifies and publishes the saved files without changing their bytes or the tag.
+`build-signed.yml` keeps the signed artifact for one day, so start recovery within that day.
+After it expires, recovery cannot run; fix the cause and release the next patch version instead.
 
 The first release, `0.1.0`, was published this way on 2026-10-17; the record is
 `docs/validation/release-0.1.0.md`. Each later release has its record next to it, such

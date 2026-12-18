@@ -25,6 +25,8 @@ CHECK_RUN = "Verify the failed release run for this tag"
 DOWNLOAD = "actions/download-artifact"
 STAGE = "Stage the downloaded artifacts for verification"
 COPY = "Copy verified signature bundles into dist"
+PINNED_ACTION = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}")
+BUILT_IN_CREDENTIAL_EXPRESSION = "${{ github.token }}"
 
 # This reader accepts the layout used by release.yml and recover-release.yml.
 # Each entry gives the child node and the complete line allowed under its parent.
@@ -144,10 +146,13 @@ def scope_violations(text):
         wrong.append("one job guarded to main")
     if not re.search(r"(?m)^    timeout-minutes: [1-9][0-9]*$", text):
         wrong.append("bounded job duration")
-    if block(lines, "concurrency:") != ["  group: recover-release", "  cancel-in-progress: false"] or not re.search(
+    if block(lines, "concurrency:") != [
+        "  # One queue per tag, so a recovery for another tag never replaces a pending one.",
+        "  group: recover-release-${{ inputs.tag }}", "  cancel-in-progress: false",
+    ] or not re.search(
         r"(?m)^      group: publish-refs/tags/\$\{\{ inputs\.tag \}\}\n      cancel-in-progress: false$", text
     ):
-        wrong.append("one recovery at a time and shared publication group for the tag")
+        wrong.append("one recovery at a time per tag and shared publication group for the tag")
     return wrong
 
 
@@ -159,11 +164,14 @@ def release_run_check_in_order(steps):
 
 def recovery_step_violations(steps):
     scripts = [(step_value(step, "name"), script) for step in steps if (script := script_body(step))]
-    actions = [action.partition("@")[0] for step in steps if (action := step_value(step, "uses"))]
+    uses = [action.partition(" #")[0] for step in steps if (action := step_value(step, "uses"))]
+    actions = [action.partition("@")[0] for action in uses]
     wrong = []
     expected_actions = ["actions/checkout", "actions/checkout", DOWNLOAD, RECOVERY_VERIFY, PUBLISH]
     if actions != expected_actions or [name for name, _ in scripts] != [VALIDATE, CHECK_RUN, STAGE]:
         wrong.append("only the expected recovery actions and scripts")
+    if not all(action == RECOVERY_VERIFY or PINNED_ACTION.fullmatch(action) for action in uses):
+        wrong.append("every remote action pinned to a full commit SHA")
     if any("${{" in script for _, script in scripts):
         wrong.append("no expressions in shell scripts")
     if not release_run_check_in_order(steps):
@@ -175,6 +183,9 @@ def execution_violations(text, release):
     wrong = recovery_step_violations([step for job in job_steps(text) for step in job])
     if re.search(r"\bsecrets\s*[.\[:]", text):
         wrong.append("only the built-in token")
+    publishers = [step for job in job_steps(text) for step in job if step_value(step, "uses").startswith(PUBLISH + "@")]
+    if [re.findall(r"(?m)^          token: (.*)$", step) for step in publishers] != [[BUILT_IN_CREDENTIAL_EXPRESSION]]:
+        wrong.append("publisher receives the built-in token")
     publish_pattern = rf"{re.escape(PUBLISH)}@[0-9a-f]{{40}}"
     if not re.findall(publish_pattern, release) or re.findall(publish_pattern, text) != re.findall(publish_pattern, release):
         wrong.append("same pinned publisher as release")
@@ -210,8 +221,11 @@ class RecoveryWorkflowTests(unittest.TestCase):
             ("refs/heads/main", "refs/heads/feature", "one job guarded to main"),
             ("jobs:\n", "jobs:\n  extra:\n    runs-on: ubuntu-24.04\n", "one job guarded to main"),
             ("timeout-minutes: 15", "timeout-minutes: 0", "bounded job duration"),
-            ("group: recover-release", "group: recover-${{ inputs.tag }}", "one recovery at a time and shared publication group for the tag"),
-            ("group: publish-refs/tags/", "group: another-publication-", "one recovery at a time and shared publication group for the tag"),
+            ("group: recover-release-${{ inputs.tag }}", "group: recover-release", "one recovery at a time per tag and shared publication group for the tag"),
+            ("group: publish-refs/tags/", "group: another-publication-", "one recovery at a time per tag and shared publication group for the tag"),
+            ("\n          token: ${{ github.token }}", "\n          token: ${{ github.actor }}", "publisher receives the built-in token"),
+            ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/checkout@main", "every remote action pinned to a full commit SHA"),
+            ("actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", "actions/download-artifact@v8", "every remote action pinned to a full commit SHA"),
             ("token: ${{ github.token }}", "token: ${{ secrets.RELEASE_TOKEN }}", "only the built-in token"),
             ("actions/download-artifact@", "actions/attest@", "only the expected recovery actions and scripts"),
             ("actions/download-artifact@", "jellysin/release-helper/actions/package@", "only the expected recovery actions and scripts"),
