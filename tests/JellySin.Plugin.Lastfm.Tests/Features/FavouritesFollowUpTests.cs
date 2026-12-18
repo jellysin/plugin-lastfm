@@ -1,5 +1,6 @@
 using System.Text.Json;
 using JellySin.Plugin.Lastfm.Features;
+using JellySin.Plugin.Lastfm.Storage;
 using JellySin.Plugin.Lastfm.Tests.Core;
 
 namespace JellySin.Plugin.Lastfm.Tests.Features;
@@ -102,7 +103,7 @@ public sealed class FavouritesFollowUpTests
             await old.WaitAsync(Limit, Ct);
             var review = await live.WaitAsync(Limit, Ct);
             Assert.NotNull(review.LastSync);
-            Assert.Same(review, await stale.WaitAsync(Limit, Ct));
+            Assert.Equal(review.LastSync, (await stale.WaitAsync(Limit, Ct)).LastSync);
             Assert.Single(f.FavouriteLog.Lines);
             var love = Assert.Single(f.Core.Client.Calls, call => call.Method == "track.love" && call.Values["track"] == track.Track.Title);
             Assert.Equal("renewed-test-session", love.Session);
@@ -238,6 +239,77 @@ public sealed class FavouritesFollowUpTests
         });
         Assert.False(f.Runs.IsRunning(user));
         Assert.Equal(2, f.Core.Client.Calls.Count);
+    }
+
+    [Fact]
+    public async Task RequestWithATokenFromBeforeAReconnectSyncsOnTheRenewedConnection()
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync().WaitAsync(Limit, Ct);
+        var user = f.Core.UserId;
+        var staleAccount = f.Core.Accounts.GetOperationToken(user);
+        await ReconnectAsync(f).WaitAsync(Limit, Ct);
+        await f.Favourites.SetEnabledAsync(user, true, Ct).WaitAsync(Limit, Ct);
+        var track = f.AddLocal("Liked before the request", favourite: true);
+
+        // No run exists, so the request must not start one on the cancelled account token.
+        var review = await f.Runs.SyncForAccountAsync(user, staleAccount, Ct).WaitAsync(Limit, Ct);
+
+        Assert.NotNull(review.LastSync);
+        var love = Assert.Single(f.Core.Client.Calls, call => call.Method == "track.love" && call.Values["track"] == track.Track.Title);
+        Assert.Equal("renewed-test-session", love.Session);
+        Assert.False(f.Runs.IsRunning(user));
+    }
+
+    [Fact]
+    public async Task ASuccessfulRunAnswersWithTheStoredReview()
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync().WaitAsync(Limit, Ct);
+        var user = f.Core.UserId;
+        var local = f.AddLocal("Loved twice", favourite: true);
+        f.Loved.Add(local.Track);
+        await f.EnableAndSyncAsync(Ct).WaitAsync(Limit, Ct);
+        f.Library.SetFavourite(user, local.Id, false, Ct);
+        var store = new ReviewHandledAfterRunWrite(f.Core.Store);
+        var favourites = new FavouritesService(f.Api, f.Library, f.Library, store, f.Locks, f.Core.Clock, f.Core.Accounts, f.FavouriteLog, f.Reuse);
+        using var runs = new FavouriteRuns(favourites, f.Core.Clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<FavouriteRuns>.Instance);
+
+        var review = await runs.SyncAsync(user, Ct).WaitAsync(Limit, Ct);
+
+        // The run proposed the removal, then the review was handled before the request answered.
+        Assert.Contains("1 removals awaiting review", f.FavouriteLog.LatestRecord.Message, StringComparison.Ordinal);
+        Assert.Equal(1, store.Handled);
+        Assert.Empty(review.Pending);
+        Assert.NotNull(review.LastSync);
+    }
+
+    /// <summary>Clears the pending reviews right after the run's final write, as a review handled at that moment would.</summary>
+    private sealed class ReviewHandledAfterRunWrite(IStateStore inner) : IStateStore
+    {
+        public int Handled { get; private set; }
+
+        public Task<T?> ReadAsync<T>(Guid userId, string key, CancellationToken cancellationToken) =>
+            inner.ReadAsync<T>(userId, key, cancellationToken);
+
+        public Task WriteAsync<T>(Guid userId, string key, T value, CancellationToken cancellationToken) =>
+            inner.WriteAsync(userId, key, value, cancellationToken);
+
+        public Task<T> UpdateAsync<T>(Guid userId, string key, Func<T?, T> update, CancellationToken cancellationToken) =>
+            inner.UpdateAsync(userId, key, update, cancellationToken);
+
+        public async Task DeleteAsync(Guid userId, string key, CancellationToken cancellationToken)
+        {
+            await inner.DeleteAsync(userId, key, cancellationToken).ConfigureAwait(false);
+            if (key != "feature-favourite-additions") return;
+            await inner.UpdateAsync<FavouriteState>(userId, "feature-favourites", state => state! with { Pending = [] }, cancellationToken)
+                .ConfigureAwait(false);
+            Handled++;
+        }
+
+        public Task DeleteUserAsync(Guid userId, CancellationToken cancellationToken) => inner.DeleteUserAsync(userId, cancellationToken);
+
+        public Task<IReadOnlyList<Guid>> GetUsersAsync(CancellationToken cancellationToken) => inner.GetUsersAsync(cancellationToken);
     }
 
     private static async Task ReconnectAsync(FeatureFixture f)

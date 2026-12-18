@@ -12,6 +12,7 @@ namespace JellySin.Plugin.Lastfm.Features;
 public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clock, ILogger<FavouriteRuns> logger) : IDisposable
 {
     private const int MaximumRuns = 256;
+    private const int AccountRereads = 3;
     private readonly object gate = new();
     private readonly Dictionary<Guid, Run> runs = [];
     private readonly SemaphoreSlim slots = new(2, 2);
@@ -30,15 +31,12 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
 
     internal async Task<FavouriteReview> SyncForAccountAsync(Guid userId, CancellationToken account, CancellationToken request)
     {
-        var run = StartOrJoin(userId, account);
+        var run = StartOrJoin(userId, CurrentAccount(userId, account));
         RunResult result = default;
         try { result = await run.Completion.WaitAsync(RequestWait, clock, request).ConfigureAwait(false); }
         catch (TimeoutException) { }
-        if (!run.AccountToken.IsCancellationRequested)
-        {
-            if (result.Failure is { } failure) ExceptionDispatchInfo.Capture(failure).Throw();
-            if (result.Review is { } review) return review;
-        }
+        if (!run.AccountToken.IsCancellationRequested && result.Failure is { } failure) ExceptionDispatchInfo.Capture(failure).Throw();
+        // Storage, not the run's snapshot: a review handled after the run wrote it must not come back.
         return await favourites.GetReviewAsync(userId, request).ConfigureAwait(false);
     }
 
@@ -55,12 +53,12 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
 
     /// <summary>Waits for the selected run; the token ends the waiting, not the run.</summary>
     public async Task RunToEndAsync(Guid userId, CancellationToken ct) =>
-        await StartOrJoin(userId, favourites.GetAccountOperationToken(userId)).Completion.WaitAsync(ct).ConfigureAwait(false);
+        await StartOrJoin(userId, CurrentAccount(userId, favourites.GetAccountOperationToken(userId))).Completion.WaitAsync(ct).ConfigureAwait(false);
 
     /// <summary>Selects a run without waiting; false when the user limit is reached or the server stops.</summary>
     public bool TryStart(Guid userId)
     {
-        var account = favourites.GetAccountOperationToken(userId);
+        var account = CurrentAccount(userId, favourites.GetAccountOperationToken(userId));
         lock (gate) return !disposed && TryStartOrJoin(userId, account) is not null;
     }
 
@@ -88,6 +86,14 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
         }
         run.Cancel();
         await run.Completion.WaitAsync(request).ConfigureAwait(false);
+    }
+
+    // Called outside the gate. A reconnect after the caller read its token renews the account; use the renewed token.
+    private CancellationToken CurrentAccount(Guid userId, CancellationToken read)
+    {
+        for (var attempt = 0; attempt < AccountRereads && read.IsCancellationRequested; attempt++)
+            read = favourites.GetAccountOperationToken(userId);
+        return read;
     }
 
     private Run StartOrJoin(Guid userId, CancellationToken account)
