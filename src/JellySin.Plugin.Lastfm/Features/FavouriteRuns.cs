@@ -31,7 +31,8 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
 
     internal async Task<FavouriteReview> SyncForAccountAsync(Guid userId, CancellationToken account, CancellationToken request)
     {
-        var run = StartOrJoin(userId, CurrentAccount(userId, account));
+        // A disconnected account has no run to wait for; the stored review is the answer.
+        if (Select(userId, account) is not { } run) return await favourites.GetReviewAsync(userId, request).ConfigureAwait(false);
         RunResult result = default;
         try { result = await run.Completion.WaitAsync(RequestWait, clock, request).ConfigureAwait(false); }
         catch (TimeoutException) { }
@@ -52,14 +53,17 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
     }
 
     /// <summary>Waits for the selected run; the token ends the waiting, not the run.</summary>
-    public async Task RunToEndAsync(Guid userId, CancellationToken ct) =>
-        await StartOrJoin(userId, CurrentAccount(userId, favourites.GetAccountOperationToken(userId))).Completion.WaitAsync(ct).ConfigureAwait(false);
-
-    /// <summary>Selects a run without waiting; false when the user limit is reached or the server stops.</summary>
-    public bool TryStart(Guid userId)
+    public async Task RunToEndAsync(Guid userId, CancellationToken ct)
     {
-        var account = CurrentAccount(userId, favourites.GetAccountOperationToken(userId));
-        lock (gate) return !disposed && TryStartOrJoin(userId, account) is not null;
+        if (Select(userId, favourites.GetAccountOperationToken(userId)) is { } run)
+            await run.Completion.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Selects a run without waiting. Refused when the user limit is reached or the server stops.</summary>
+    public FavouriteStart TryStart(Guid userId)
+    {
+        TrySelect(userId, favourites.GetAccountOperationToken(userId), out var start);
+        return start;
     }
 
     public void Dispose()
@@ -88,24 +92,37 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
         await run.Completion.WaitAsync(request).ConfigureAwait(false);
     }
 
-    // Called outside the gate. A reconnect after the caller read its token renews the account; use the renewed token.
-    private CancellationToken CurrentAccount(Guid userId, CancellationToken read)
+    // Called outside the gate: account cancellation can call Finish inline, so tokens are read here.
+    // A reconnect after a read renews the account; read again and use the renewed token.
+    // Disconnected when the account stays cancelled: no work is accepted for it.
+    private Run? TrySelect(Guid userId, CancellationToken account, out FavouriteStart start)
     {
-        for (var attempt = 0; attempt < AccountRereads && read.IsCancellationRequested; attempt++)
-            read = favourites.GetAccountOperationToken(userId);
-        return read;
-    }
-
-    private Run StartOrJoin(Guid userId, CancellationToken account)
-    {
-        lock (gate)
+        start = FavouriteStart.Disconnected;
+        for (var attempt = 0; attempt <= AccountRereads; attempt++)
         {
-            ObjectDisposedException.ThrowIf(disposed, this);
-            return TryStartOrJoin(userId, account) ?? throw new InvalidOperationException("Too many favourite synchronizations are waiting.");
+            if (attempt > 0) account = favourites.GetAccountOperationToken(userId);
+            if (account.IsCancellationRequested) continue;
+            lock (gate)
+            {
+                // Cancelled after the read: leave the gate and read the renewed token.
+                if (account.IsCancellationRequested) continue;
+                var run = disposed ? null : TryStartOrJoin(userId, account);
+                start = run is not null ? FavouriteStart.Accepted : disposed ? FavouriteStart.Stopped : FavouriteStart.Full;
+                return run;
+            }
         }
+        return null;
     }
 
-    // Read the account token before taking the gate because account cancellation can call Finish inline.
+    // Null only for a disconnected account; a full queue or a stopped server throws.
+    private Run? Select(Guid userId, CancellationToken account)
+    {
+        var run = TrySelect(userId, account, out var start);
+        ObjectDisposedException.ThrowIf(start == FavouriteStart.Stopped, this);
+        return start == FavouriteStart.Full ? throw new InvalidOperationException("Too many favourite synchronizations are waiting.") : run;
+    }
+
+    // Called under the gate with a token read before it: account cancellation can call Finish inline.
     private Run? TryStartOrJoin(Guid userId, CancellationToken account)
     {
         if (!runs.TryGetValue(userId, out var active) && runs.Count >= MaximumRuns) return null;
@@ -271,4 +288,17 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
             End(default);
         }
     }
+}
+
+/// <summary>What <see cref="FavouriteRuns.TryStart"/> did with the request.</summary>
+public enum FavouriteStart
+{
+    /// <summary>A run was started or joined.</summary>
+    Accepted,
+    /// <summary>The account is disconnected; nothing was started.</summary>
+    Disconnected,
+    /// <summary>Too many runs wait; nothing was started.</summary>
+    Full,
+    /// <summary>The server is stopping; nothing was started.</summary>
+    Stopped,
 }

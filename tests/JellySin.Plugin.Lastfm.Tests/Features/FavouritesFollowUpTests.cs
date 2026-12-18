@@ -242,6 +242,26 @@ public sealed class FavouritesFollowUpTests
     }
 
     [Fact]
+    public async Task ADisconnectedAccountGetsNoRun()
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync().WaitAsync(Limit, Ct);
+        var user = f.Core.UserId;
+        await f.Favourites.SetEnabledAsync(user, true, Ct).WaitAsync(Limit, Ct);
+        await f.Core.Accounts.DisconnectAsync(user, Ct).WaitAsync(Limit, Ct);
+        var calls = f.Core.Client.Calls.Count;
+
+        // The token stays cancelled after every reread, so the work must not be reported as accepted.
+        Assert.Equal(FavouriteStart.Disconnected, f.Runs.TryStart(user));
+        Assert.False(f.Runs.IsRunning(user));
+        var review = await f.Runs.SyncAsync(user, Ct).WaitAsync(Limit, Ct);
+
+        Assert.False(review.Enabled);
+        Assert.False(f.Runs.IsRunning(user));
+        Assert.Equal(calls, f.Core.Client.Calls.Count);
+    }
+
+    [Fact]
     public async Task RequestWithATokenFromBeforeAReconnectSyncsOnTheRenewedConnection()
     {
         using var f = new FeatureFixture();
@@ -486,7 +506,7 @@ public sealed class FavouritesFollowUpTests
         var first = f.Runs.SyncAsync(user, Ct);
         await read.Task.WaitAsync(Limit, Ct);
         f.Library.SetFavourite(user, later.Id, true, Ct);
-        Assert.True(f.Runs.TryStart(user));
+        Assert.Equal(FavouriteStart.Accepted, f.Runs.TryStart(user));
         releaseRead.Set();
         await first.WaitAsync(Limit, Ct);
 
