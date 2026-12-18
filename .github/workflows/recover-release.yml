@@ -15,6 +15,8 @@ concurrency:
   # One queue per ref and tag: a recovery for another tag, or a dispatch from another ref, never replaces a pending one.
   group: recover-release-${{ github.ref }}-${{ inputs.tag }}
   cancel-in-progress: false
+  # Group names ignore case, so keep every pending recovery instead of replacing it.
+  queue: max
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'

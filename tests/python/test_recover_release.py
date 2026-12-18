@@ -44,7 +44,7 @@ JOB_LAYOUT = {
         ("run", r"run: \|"),
         ("value", rf"(?:shell|uses): {VALUE}"),
     ),
-    "concurrency": (("value", rf"(?:group|cancel-in-progress): {VALUE}"),),
+    "concurrency": (("value", rf"(?:group|cancel-in-progress|queue): {VALUE}"),),
     "permissions": (("value", r"(?:actions|attestations|contents|id-token|issues|pull-requests): (?:read|write)"),),
     "secrets": (("value", rf"(?:LASTFM_API_KEY|LASTFM_SHARED_SECRET): {VALUE}"),),
     "env": (("value", rf"(?:DISPATCH_REF|GH_TOKEN|RELEASE_TAG|RELEASE_RUN_ID): {VALUE}"),),
@@ -149,6 +149,7 @@ def scope_violations(text):
     if block(lines, "concurrency:") != [
         "  # One queue per ref and tag: a recovery for another tag, or a dispatch from another ref, never replaces a pending one.",
         "  group: recover-release-${{ github.ref }}-${{ inputs.tag }}", "  cancel-in-progress: false",
+        "  # Group names ignore case, so keep every pending recovery instead of replacing it.", "  queue: max",
     ] or not re.search(
         r"(?m)^      group: publish-refs/tags/\$\{\{ inputs\.tag \}\}\n      cancel-in-progress: false$", text
     ):
@@ -223,6 +224,8 @@ class RecoveryWorkflowTests(unittest.TestCase):
             ("timeout-minutes: 15", "timeout-minutes: 0", "bounded job duration"),
             ("group: recover-release-${{ github.ref }}-${{ inputs.tag }}", "group: recover-release", "one recovery at a time per tag and shared publication group for the tag"),
             ("group: recover-release-${{ github.ref }}-${{ inputs.tag }}", "group: recover-release-${{ inputs.tag }}", "one recovery at a time per tag and shared publication group for the tag"),
+            ("  queue: max\n", "", "one recovery at a time per tag and shared publication group for the tag"),
+            ("  queue: max\n", "  queue: single\n", "one recovery at a time per tag and shared publication group for the tag"),
             ("group: publish-refs/tags/", "group: another-publication-", "one recovery at a time per tag and shared publication group for the tag"),
             ("\n          token: ${{ github.token }}", "\n          token: ${{ github.actor }}", "publisher receives the built-in token"),
             ("token: ${{ github.token }}", "token: ${{ secrets.RELEASE_TOKEN }}", "only the built-in token"),
