@@ -45,9 +45,15 @@ function fixture(changes, apiChanges) {
   const contents = { ...values, ...changes };
   const { recipe, item, postStatus = 200 } = { ...api, ...apiChanges };
   const read = selector => [contents[selector] ?? ''].flat();
-  const accepts = (value, { hasText, hasNotText }) =>
-    hasText instanceof RegExp ? hasText.test(value) : hasText ? value.includes(hasText)
-      : !value.startsWith(String(hasNotText ?? 'unmatched'));
+  // The page checks pass one pattern, /\S/ (any visible text); the fake models it without running a pattern, and a new
+  // pattern fails here until it is modelled too.
+  const accepts = (value, { hasText, hasNotText }) => {
+    if (hasText instanceof RegExp) {
+      assert.equal(String(hasText), String(/\S/), 'unmodelled hasText pattern');
+      return value.trim() !== '';
+    }
+    return hasText ? value.includes(hasText) : !value.startsWith(String(hasNotText ?? 'unmatched'));
+  };
   // A filtered locator keeps only the values its filter accepts, as Playwright keeps only matching elements.
   class FakeLocator {
     constructor(selector, kept) { this.selector = selector; this.kept = kept; }
@@ -55,6 +61,10 @@ function fixture(changes, apiChanges) {
     filter(options) {
       const kept = this.kept ?? (() => true);
       return new FakeLocator(this.selector, value => kept(value) && accepts(value, options));
+    }
+    or(other) {
+      const either = [this.kept, other.kept].map(kept => kept ?? (() => true));
+      return new FakeLocator(this.selector, value => either.some(kept => kept(value)));
     }
     first() { return new FakeLocator(this.selector); }
     locator(child, options) { return locate(this.selector + ' ' + child, options); }
@@ -108,6 +118,7 @@ const plants = [
   ['one discovery result', { '#discovery-local a:href': detail('another') }, /discovery link/],
   ['account settings', { '#scrobbling': false }, /scrobbling/],
   ['account settings', { '#device-exclusions-summary': 'Could not load devices.' }, /device-exclusions-summary/],
+  ['account settings', { '#device-exclusions-summary': 'No devices found for your account. Retry later.' }, /device-exclusions-summary/],
   ['account settings', { '#library-exclusions-list label span': 'Other library' }, /library-exclusions-list/],
   ['account settings', { '#media-type-exclusions-list label span': 'Music videos' }, /media-type-exclusions-list/],
   ['account settings', { '#scrobble-log-count': 'Could not load scrobble log settings.' }, /scrobble-log-count/],

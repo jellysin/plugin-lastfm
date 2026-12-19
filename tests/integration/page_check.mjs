@@ -28,11 +28,13 @@ function redact(run, detail) {
 }
 
 async function shows(target, selector, expected) {
-  const refused = () => { throw new Refused(`${selector} did not show ${expected}`); };
-  const located = target.locator(selector).filter({ hasText: expected });
+  // expected is one text or a list of accepted texts; the element must show one of them as its whole text.
+  const texts = [expected].flat();
+  const refused = () => { throw new Refused(`${selector} did not show ${texts.join(' or ')}`); };
+  const located = texts.map(text => target.locator(selector).filter({ hasText: text })).reduce((either, other) => either.or(other));
   await located.waitFor({ state: 'visible', timeout: wait }).catch(refused);
-  // A string must be the whole text; hasText alone also accepts it inside a longer text.
-  if (typeof expected === 'string' && (await located.textContent({ timeout: wait }))?.trim() !== expected) refused();
+  // hasText alone also accepts a text inside a longer one.
+  if (!texts.includes((await located.textContent({ timeout: wait }))?.trim())) refused();
 }
 
 async function linksTo(link, address, description) {
@@ -210,7 +212,8 @@ const pageChecks = {
     ensure(await frame.locator('#scrobbling').isChecked({ timeout: wait }), 'scrobbling is disabled for the new account');
     await shows(frame, '#library-exclusions-list label span', 'Smoke Public');
     await shows(frame, '#media-type-exclusions-list label span', 'Music tracks');
-    await shows(frame, '#device-exclusions-summary', /^(No devices found for your account\.|Select which devices scrobble to your Last\.fm account:)$/);
+    await shows(frame, '#device-exclusions-summary',
+      ['No devices found for your account.', 'Select which devices scrobble to your Last.fm account:']);
     await shows(frame, '#scrobble-log-count', '0 entries logged.');
     await shot(frame, '6-account-settings', '#connection');
     const lib = (await text(frame, '#library-exclusions-summary')).slice(0, 60);
