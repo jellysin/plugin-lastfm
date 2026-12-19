@@ -23,5 +23,3 @@ select = [
 [lint.per-file-ignores]
 # expires 2026-12-22 (MEL C, entered 2026-12-12): Praetor renders this digest-pinned hook runner; it starts argv lists without a shell (praetor#1854)
 ".config/lefthook/scripts/common.py" = ["S603", "S607"]
-# expires 2027-04-18 (MEL D, entered 2026-12-19): Bandit B404 (Ruff S404) on the subprocess import; the test runs a fixed Node command on an in-memory fixture of the browser page check, and no in-process way exists to run that JavaScript
-"tests/python/test_page_check.py" = ["S404"]
