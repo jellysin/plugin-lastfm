@@ -1,8 +1,8 @@
 name: Rehearse release signing
 # Builds main through the reusable signing workflow and verifies provenance, the SBOM
 # attestation and the cosign signatures in a separate job, with the same verify-signed action
-# that release.yml runs before it publishes. It creates no tag, release or
-# draft, and the artifact expires after one day. With tamper set, one byte is appended to
+# that release.yml runs to verify the files and copy their bundles into dist/. It creates
+# no tag, release or draft, and the artifact expires after one day. With tamper set, one byte is appended to
 # the archive before verification, and the run must fail.
 on:
   workflow_dispatch:

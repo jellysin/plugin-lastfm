@@ -8,3 +8,10 @@
 self-hosted-runner:
   labels:
     - ubuntu-26.04
+# actionlint v1.7.12 does not know the concurrency key `queue` (values single and max,
+# documented at docs.github.com, "Control the concurrency of workflows and jobs").
+# Only that message, only in the recovery workflow; delete once actionlint accepts it.
+paths:
+  .github/workflows/recover-release.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

@@ -83,8 +83,7 @@ public sealed class FeatureEndpointTests
         Assert.True(saved.Running);
         Assert.True((await controller.Get(ct)).Running);
 
-        release.Set();
-        await runs.RunToEndAsync(fixture.Core.UserId, ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await runs.ReleaseToEndAsync(fixture.Core.UserId, release, ct);
         var ended = await controller.Get(ct);
         Assert.False(ended.Running);
         Assert.NotNull(ended.LastSync);
