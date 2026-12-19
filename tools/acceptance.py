@@ -298,8 +298,12 @@ def check_run_link(row_id: str, link_url: str, job_cache: dict[str, dict]) -> li
         return [f"Row {row_id}: link '{link_url}' job conclusion is '{data.get('conclusion')}', expected 'success'"]
 
     steps = data.get("steps", [])
+    if not isinstance(steps, list):
+        return [f"Row {row_id}: link '{link_url}' steps is not a list"]
     step_match = None
     for step in steps[:MAX_STEPS]:
+        if not isinstance(step, dict):
+            return [f"Row {row_id}: link '{link_url}' step entry is not an object"]
         if str(step.get("number")) == expected_step:
             step_match = step
             break

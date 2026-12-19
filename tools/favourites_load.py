@@ -33,7 +33,9 @@ from typing import Any
 import urllib.error
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tests" / "integration"))
+for _entry in (ROOT / "tests" / "integration", ROOT / "tools"):
+    if str(_entry) not in sys.path:
+        sys.path.insert(0, str(_entry))
 from library_load import fixtures, scan  # noqa: E402
 from page_check import StandInContainer  # noqa: E402
 from smoke import PREFIX, Client, DockerHost, SmokeFailure, add_server_options, chosen_image, create_user, require, setup_server  # noqa: E402
@@ -129,6 +131,32 @@ def removal(stand_in: StandInContainer, listener: Client, count: int, limit: int
     return run | {"reviewSeconds": seconds, "reviewLovedPageReads": loved_reads(stand_in) - reads, "libraryFavourites": after}
 
 
+def check_unchanged_runs(runs: list[dict[str, Any]]) -> None:
+    """Refuse non-object run records or removals proposed during unchanged-collection runs."""
+    require(isinstance(runs, list), "Recorded phase runs must be a list.")
+    for run in runs[1:3]:
+        if not isinstance(run, dict):
+            raise SmokeFailure("A recorded phase run is not a JSON object.")
+        require(run.get("pendingRemovals") == 0, f"The {run.get('run')} run proposed removals from an unchanged collection.")
+
+
+def summary_lines(report: dict[str, Any]) -> list[str]:
+    """Format the console summary lines for each recorded phase run in report."""
+    runs = report.get("runs") if isinstance(report, dict) else None
+    require(isinstance(runs, list), "The favourites load report must list its runs.")
+    required_keys = ("run", "seconds", "runs", "lovedPageReads")
+    lines = []
+    for run in runs:
+        if not isinstance(run, dict):
+            raise SmokeFailure("A recorded phase run is not a JSON object.")
+        require(all(key in run for key in required_keys), "A recorded phase run is missing summary fields.")
+        lines.append(f"{run['run']}: {run['seconds']} s, {run['runs']} runs, {run['lovedPageReads']} loved pages read")
+        if "reviewSeconds" in run:
+            require("reviewLovedPageReads" in run, "A recorded review phase run is missing reviewLovedPageReads.")
+            lines.append(f"review: {run['reviewSeconds']} s, {run['reviewLovedPageReads']} loved pages read")
+    return lines
+
+
 def exercise(host: DockerHost, stand_in: StandInContainer, count: int) -> dict[str, Any]:
     fixtures(host.fixture_directory, count)
     host.start()
@@ -158,8 +186,7 @@ def exercise(host: DockerHost, stand_in: StandInContainer, count: int) -> dict[s
 
     runs.append(timed(stand_in, listener, "one favourite", mark, lambda: love in stand_in.lines("calls.log"), limit))
     runs.append(removal(stand_in, listener, count, limit))
-    for run in runs[1:3]:
-        require(run["pendingRemovals"] == 0, f"The {run['run']} run proposed removals from an unchanged collection.")
+    check_unchanged_runs(runs)
     return {"image": host.image, "server": host.version, "libraryTracks": count, "lovedTracks": count - 1,
             "lovedPageSize": 200, "scanSeconds": round(scan_seconds, 1), "containerCpus": 2, "containerMemoryMiB": 1536, "runs": runs}
 
@@ -182,10 +209,8 @@ def main() -> int:
             report = exercise(host, stand_in, args.tracks)
             args.report.parent.mkdir(parents=True, exist_ok=True)
             args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-            for run in report["runs"]:
-                print(f"{run['run']}: {run['seconds']} s, {run['runs']} runs, {run['lovedPageReads']} loved pages read", flush=True)
-                if "reviewSeconds" in run:
-                    print(f"review: {run['reviewSeconds']} s, {run['reviewLovedPageReads']} loved pages read", flush=True)
+            for line in summary_lines(report):
+                print(line, flush=True)
             return 0
         finally:
             try:

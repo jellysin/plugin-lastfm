@@ -81,6 +81,11 @@ class DifferenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             differences([("one", None), ("two", None)], [{}])
 
+    def test_non_object_outcome_is_reported_without_raising(self):
+        for invalid in ("not-an-object", None, 7):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(["found (invalid entry)"], differences([("found", TRACK)], [invalid]))
+
 
 class TableTests(unittest.TestCase):
     def test_every_expectation_names_a_fixture_and_fits_the_probe(self):
