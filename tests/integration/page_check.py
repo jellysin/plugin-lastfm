@@ -12,7 +12,7 @@ The browser half (page_check.mjs) signs in as an administrator and saves the plu
 application, connects an ordinary user, and opens charts, recent listens, discovery, account settings,
 delivery status, import preview and disconnect confirmation. Then that user's own client plays a library
 track in real time past the scrobble threshold, imports the listening history into the native play counts
-and turns on favourite synchronization; each flow must reach the stand-in with the track it names and leave
+turns on favourite synchronization and creates and renames playlists back to back (playlist_names.py); each flow must reach the stand-in with the track it names and leave
 the native user data the API reports. The evidence directory receives one screenshot per page, the server
 log, the methods the stand-in answered and its tunnel record.
 """
@@ -42,6 +42,7 @@ from smoke import (  # noqa: E402
     PREFIX, Client, DockerHost, SmokeFailure, add_library, add_server_options, chosen_image, docker, fixture_music,
     remove_container, require, setup_server, wait_music,
 )
+from playlist_names import playlist_name_flow  # noqa: E402
 
 # Python alone, pinned by digest like the server image; the stand-in needs nothing beyond the standard library.
 STAND_IN_IMAGE = "python:3.14.8-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170"
@@ -208,12 +209,19 @@ def favourite_flow(listener: Client, stand_in: StandInContainer, state: dict[str
     return f"seed loved on Last.fm, similar track marked in the library; status {review['status']!r}"
 
 
+def playlist_flow(listener: Client, stand_in: StandInContainer, state: dict[str, Any]) -> str:
+    """Playlists made and renamed back to back keep their recipe names in Jellyfin (playlist_names.py)."""
+    return playlist_name_flow(listener, state["listener"]["id"])
+
+
 def listener_flows(origin: str, stand_in: StandInContainer, state: dict[str, Any]) -> bool:
     """Runs every flow as the connected ordinary user, prints one line each and reports whether all passed."""
     listener = Client(origin)
     listener.authenticate(state["listener"]["name"], state["listener"]["password"])
     passed = True
-    for name, flow in (("playback reaches Last.fm", playback_flow), ("history import", history_flow), ("favourite synchronization", favourite_flow)):
+    flows = (("playback reaches Last.fm", playback_flow), ("history import", history_flow),
+             ("favourite synchronization", favourite_flow), ("playlist names", playlist_flow))
+    for name, flow in flows:
         try:
             print(f"PASS: {name}: {flow(listener, stand_in, state)}", flush=True)
         except SmokeFailure as failure:
@@ -273,7 +281,7 @@ def run(image: str, plugin: Path, evidence: Path) -> None:
             require(flows, "A listener flow failed; see the lines above and the evidence directory.")
             print(f"PASS: Jellyfin {host.version}: administrator settings, connection, charts, recent listens, discovery, "
                   "account settings, delivery status, import preview, disconnect confirmation, "
-                  "scrobbling, history import and favourite synchronization.", flush=True)
+                  "scrobbling, history import, favourite synchronization and playlist names.", flush=True)
         finally:
             try:
                 host.cleanup()
