@@ -1,6 +1,6 @@
 """Test evidence directory isolation and browser assertions without starting containers."""
 
-import subprocess
+import subprocess  # nosec B404 - runs a fixed Node command on an in-memory fixture
 import sys
 import tempfile
 import unittest
