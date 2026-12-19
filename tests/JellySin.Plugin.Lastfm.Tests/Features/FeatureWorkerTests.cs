@@ -50,7 +50,7 @@ public sealed class FeatureWorkerTests
         await favouriteTask.ExecuteAsync(Mock.Of<IProgress<double>>(), ct);
         await playlistTask.ExecuteAsync(Mock.Of<IProgress<double>>(), ct);
         await updated.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
-        playlists.Verify(p => p.UpdatePlaylist(It.IsAny<MediaBrowser.Model.Playlists.PlaylistUpdateRequest>()), Times.Once);
+        playlists.Verify(p => p.UpdatePlaylist(It.Is<MediaBrowser.Model.Playlists.PlaylistUpdateRequest>(r => r.Ids != null)), Times.Once);
     }
 
     [Fact]

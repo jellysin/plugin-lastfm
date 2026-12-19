@@ -31,13 +31,13 @@ public sealed class RotatingPlaylistTests
         var recipe = await host.Service.GenerateAsync(f.Core.UserId,
             new(Guid.Empty, "ZeroRetention", PlaylistSource.Discovery, Limit: 2, DailyRefresh: true, RetentionDays: 0), Ct);
 
-        Assert.Equal([t1.Id, t2.Id], host.Updates[0].Ids);
+        Assert.Equal([t1.Id, t2.Id], host.ItemUpdates[0].Ids);
 
         f.Core.Clock.Advance(TimeSpan.FromDays(1) + TimeSpan.FromSeconds(1));
         await host.Service.RefreshDueAsync(f.Core.UserId, Ct);
 
-        Assert.Equal(2, host.Updates.Count);
-        Assert.Equal([t1.Id, t2.Id], host.Updates[1].Ids);
+        Assert.Equal(2, host.ItemUpdates.Count);
+        Assert.Equal([t1.Id, t2.Id], host.ItemUpdates[1].Ids);
     }
 
     [Fact]
@@ -60,21 +60,21 @@ public sealed class RotatingPlaylistTests
         var recipe = await host.Service.GenerateAsync(f.Core.UserId,
             new(Guid.Empty, "Rotating", PlaylistSource.Discovery, Limit: 2, DailyRefresh: true, RetentionDays: 7), Ct);
 
-        Assert.Equal([t1.Id, t2.Id], host.Updates[0].Ids);
+        Assert.Equal([t1.Id, t2.Id], host.ItemUpdates[0].Ids);
 
         // Day 1: yesterday's items excluded
         f.Core.Clock.Advance(TimeSpan.FromDays(1) + TimeSpan.FromSeconds(1));
         await host.Service.RefreshDueAsync(f.Core.UserId, Ct);
 
-        Assert.Equal(2, host.Updates.Count);
-        Assert.Equal([t3.Id, t4.Id], host.Updates[1].Ids);
+        Assert.Equal(2, host.ItemUpdates.Count);
+        Assert.Equal([t3.Id, t4.Id], host.ItemUpdates[1].Ids);
 
         // Day 8: 7 days after Day 1, so t1 and t2 are 8 days old and may return
         f.Core.Clock.Advance(TimeSpan.FromDays(7));
         await host.Service.RefreshDueAsync(f.Core.UserId, Ct);
 
-        Assert.Equal(3, host.Updates.Count);
-        Assert.Equal([t1.Id, t2.Id], host.Updates[2].Ids);
+        Assert.Equal(3, host.ItemUpdates.Count);
+        Assert.Equal([t1.Id, t2.Id], host.ItemUpdates[2].Ids);
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public sealed class RotatingPlaylistTests
         var recipe = await host.Service.GenerateAsync(f.Core.UserId,
             new(Guid.Empty, "FillUp", PlaylistSource.Discovery, Limit: 3, DailyRefresh: true, RetentionDays: 7), Ct);
 
-        Assert.Equal([t1.Id, t2.Id, t3.Id], host.Updates[0].Ids);
+        Assert.Equal([t1.Id, t2.Id, t3.Id], host.ItemUpdates[0].Ids);
 
         // Day 1: only Track 4 is fresh; Track 1, 2, 3 were used yesterday.
         // Playlist must have Limit 3: [Track 4, Track 1, Track 2].
@@ -105,8 +105,8 @@ public sealed class RotatingPlaylistTests
         f.Core.Clock.Advance(TimeSpan.FromDays(1) + TimeSpan.FromSeconds(1));
         await host.Service.RefreshDueAsync(f.Core.UserId, Ct);
 
-        Assert.Equal(2, host.Updates.Count);
-        Assert.Equal([t4.Id, t1.Id, t2.Id], host.Updates[1].Ids);
+        Assert.Equal(2, host.ItemUpdates.Count);
+        Assert.Equal([t4.Id, t1.Id, t2.Id], host.ItemUpdates[1].Ids);
     }
 
     [Fact]
@@ -141,8 +141,8 @@ public sealed class RotatingPlaylistTests
 
         await host.Service.GenerateAsync(f.Core.UserId, recipe, Ct);
 
-        Assert.Single(host.Updates);
-        Assert.Equal([t1.Id, t2.Id], host.Updates[0].Ids);
+        Assert.Single(host.ItemUpdates);
+        Assert.Equal([t1.Id, t2.Id], host.ItemUpdates[0].Ids);
     }
 
     [Fact]
@@ -301,6 +301,7 @@ public sealed class RotatingPlaylistTests
         public Playlist Playlist { get; }
         public List<PlaylistCreationRequest> Creations { get; } = [];
         public List<PlaylistUpdateRequest> Updates { get; } = [];
+        public List<PlaylistUpdateRequest> ItemUpdates => [.. Updates.Where(u => u.Ids is not null)];
         public bool FailUpdate { get; set; }
 
         public RotatingHost(FeatureFixture f)

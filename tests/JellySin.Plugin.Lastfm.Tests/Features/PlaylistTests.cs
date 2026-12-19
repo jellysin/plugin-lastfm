@@ -27,12 +27,12 @@ public sealed class PlaylistTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => host.Service.CancelPendingAsync(f.Core.UserId, Guid.NewGuid(), Ct));
         await host.Service.CancelPendingAsync(f.Core.UserId, pending.OperationId, Ct);
         Assert.Null(await host.Service.GetPendingOperationAsync(f.Core.UserId, Ct));
-        Assert.Single(host.Updates);
+        Assert.Single(host.ItemUpdates);
         Assert.Single(host.Creations);
         f.Library.Items[local.Id] = local;
         host.FailUpdate = false;
         await host.Service.GenerateAsync(f.Core.UserId, new(Guid.Empty, "Replacement", PlaylistSource.Top), Ct);
-        Assert.Equal(2, host.Updates.Count);
+        Assert.Equal(2, host.ItemUpdates.Count);
     }
 
     [Fact]
@@ -50,7 +50,7 @@ public sealed class PlaylistTests
         await host.Service.RefreshDueAsync(f.Core.UserId, Ct);
         Assert.Null(await host.Service.GetPendingOperationAsync(f.Core.UserId, Ct));
         Assert.False(Assert.Single(await host.Service.GetRecipesAsync(f.Core.UserId, Ct)).DailyRefresh);
-        Assert.Single(host.Updates);
+        Assert.Single(host.ItemUpdates);
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public sealed class PlaylistTests
         await host.Service.DeleteRecipeAsync(f.Core.UserId, recipe.Id, Ct);
         Assert.Empty(await host.Service.GetRecipesAsync(f.Core.UserId, Ct));
         Assert.Null(await host.Service.GetPendingOperationAsync(f.Core.UserId, Ct));
-        Assert.Single(host.Updates);
+        Assert.Single(host.ItemUpdates);
     }
 
     [Fact]
@@ -82,10 +82,50 @@ public sealed class PlaylistTests
         Assert.Equal(host.Playlist.Id, result.PlaylistId);
         Assert.False(host.Creations[0].Public);
         Assert.Equal(f.Core.UserId, host.Creations[0].UserId);
-        Assert.Equal([local.Id], host.Updates[0].Ids);
+        Assert.Equal([local.Id], host.ItemUpdates[0].Ids);
         var retried = await host.Service.GenerateAsync(f.Core.UserId, recipe, Ct);
         Assert.Equal(result.Id, retried.Id);
         Assert.Single(host.Creations);
+    }
+
+    [Fact]
+    public async Task NameIsSetAloneBeforeTheItemsAndCreationAddsNoItems()
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync();
+        var local = f.AddLocal("Ordered");
+        f.Top.Add(local.Track);
+        var host = new PlaylistHost(f);
+        var created = await host.Service.GenerateAsync(f.Core.UserId, new(Guid.Empty, "First name", PlaylistSource.Top), Ct);
+        Assert.Empty(Assert.Single(host.Creations).ItemIdList);
+        Assert.Collection(host.Updates,
+            rename => { Assert.Equal("First name", rename.Name); Assert.Null(rename.Ids); },
+            items => { Assert.Null(items.Name); Assert.Equal([local.Id], items.Ids); });
+        await host.Service.GenerateAsync(f.Core.UserId, created, Ct);
+        Assert.Null(host.Updates[2].Name);
+        Assert.Equal(3, host.Updates.Count);
+        await host.Service.GenerateAsync(f.Core.UserId, created with { Name = "Second name" }, Ct);
+        Assert.Equal(["Second name", null], host.Updates.Skip(3).Select(u => u.Name));
+        Assert.Single(host.Creations);
+    }
+
+    [Fact]
+    public async Task InterruptedRenameIsRepeatedOnRetryBeforeTheItemsWithoutASecondPlaylist()
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync();
+        var local = f.AddLocal("Renamed later");
+        f.Top.Add(local.Track);
+        var host = new PlaylistHost(f) { FailRename = true };
+        await Assert.ThrowsAsync<IOException>(() => host.Service.GenerateAsync(f.Core.UserId, new(Guid.Empty, "Kept name", PlaylistSource.Top), Ct));
+        Assert.Empty(host.ItemUpdates);
+        host.Playlist.Name = "JellySin interrupted";
+        host.FailRename = false;
+        await host.Service.RefreshDueAsync(f.Core.UserId, Ct);
+        Assert.Single(host.Creations);
+        Assert.Equal(["Kept name", "Kept name", null], host.Updates.Select(u => u.Name));
+        Assert.Equal([local.Id], Assert.Single(host.ItemUpdates).Ids);
+        Assert.Equal("Kept name", host.Playlist.Name);
     }
 
     [Fact]
@@ -103,7 +143,7 @@ public sealed class PlaylistTests
         await host.Service.RefreshDueAsync(f.Core.UserId, Ct);
         Assert.Null(await f.Core.Store.ReadAsync<PlaylistOperation>(f.Core.UserId, "feature-playlist-operation", Ct));
         Assert.Single(host.Creations);
-        Assert.Equal(host.Updates[0].Ids, host.Updates[1].Ids);
+        Assert.Equal(host.ItemUpdates[0].Ids, host.ItemUpdates[1].Ids);
         Assert.NotNull(Assert.Single(await host.Service.GetRecipesAsync(f.Core.UserId, Ct)).UpdatedAt);
     }
 
@@ -119,7 +159,7 @@ public sealed class PlaylistTests
         Assert.Equal(host.Playlist.Id, result.PlaylistId);
         host.Playlist.OwnerUserId = Guid.NewGuid();
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => host.Service.GenerateAsync(f.Core.UserId, result, Ct));
-        Assert.Single(host.Updates);
+        Assert.Single(host.ItemUpdates);
     }
 
     [Fact]
@@ -131,7 +171,7 @@ public sealed class PlaylistTests
         await Assert.ThrowsAsync<KeyNotFoundException>(() => host.Service.GenerateAsync(f.Core.UserId, new(Guid.NewGuid(), "Foreign", PlaylistSource.Top), Ct));
         await Assert.ThrowsAsync<InvalidOperationException>(() => host.Service.GenerateAsync(f.Core.UserId, new(Guid.Empty, "Empty", PlaylistSource.Top), Ct));
         Assert.Empty(host.Creations);
-        Assert.Empty(host.Updates);
+        Assert.Empty(host.ItemUpdates);
     }
 
     [Theory]
@@ -153,7 +193,10 @@ public sealed class PlaylistTests
         public Playlist Playlist { get; }
         public List<PlaylistCreationRequest> Creations { get; } = [];
         public List<PlaylistUpdateRequest> Updates { get; } = [];
+        public List<PlaylistUpdateRequest> ItemUpdates => [.. Updates.Where(u => u.Ids is not null)];
+        // Fails the host's clear-then-add item write; FailRename fails a name-only update.
         public bool FailUpdate { get; set; }
+        public bool FailRename { get; set; }
 
         public PlaylistHost(FeatureFixture f)
         {
@@ -165,7 +208,12 @@ public sealed class PlaylistTests
             manager.Setup(m => m.CreatePlaylist(It.IsAny<PlaylistCreationRequest>())).Returns<PlaylistCreationRequest>(request =>
             { Creations.Add(request); return Task.FromResult(new PlaylistCreationResult(Playlist.Id.ToString())); });
             manager.Setup(m => m.UpdatePlaylist(It.IsAny<PlaylistUpdateRequest>())).Returns<PlaylistUpdateRequest>(request =>
-            { Updates.Add(request); return FailUpdate ? Task.FromException(new IOException("interrupted")) : Task.CompletedTask; });
+            {
+                Updates.Add(request);
+                if (request.Name is not null) Playlist.Name = request.Name;
+                var fail = request.Ids is null ? FailRename : FailUpdate;
+                return fail ? Task.FromException(new IOException("interrupted")) : Task.CompletedTask;
+            });
             var discovery = new DiscoveryService(f.Api, f.Library, Mock.Of<IDiscoveryLibrary>(), f.Core.Accounts);
             Service = new(f.Api, discovery, f.Library, library.Object, manager.Object, f.Core.Store, f.Locks, f.Core.Clock, f.Core.Accounts);
         }

@@ -167,7 +167,7 @@ public sealed class PlaylistService(MusicApi api, DiscoveryService discovery, IM
             if (id is null)
             {
                 var created = await playlists.CreatePlaylist(new PlaylistCreationRequest
-                { Name = marker, UserId = userId, Public = false, MediaType = MediaType.Audio, ItemIdList = operation.Items }).ConfigureAwait(false);
+                { Name = marker, UserId = userId, Public = false, MediaType = MediaType.Audio, ItemIdList = [] }).ConfigureAwait(false);
                 id = Guid.Parse(created.Id);
             }
             operation = operation with { PlaylistId = id };
@@ -177,9 +177,14 @@ public sealed class PlaylistService(MusicApi api, DiscoveryService discovery, IM
         if (playlist is null || playlist.OwnerUserId != userId || playlist.IsFile)
             throw new UnauthorizedAccessException("The generated playlist is unavailable or no longer owned by this account.");
         ct.ThrowIfCancellationRequested();
+        // Adding items makes the host queue a metadata refresh of the playlist. One that runs during a rename can keep
+        // the old name, so the name is set alone first, while no such refresh is queued, and the items follow.
+        if (playlist.Name != operation.Recipe.Name)
+            await playlists.UpdatePlaylist(new PlaylistUpdateRequest
+            { Id = id.Value, UserId = userId, Name = operation.Recipe.Name, Public = false }).ConfigureAwait(false);
         // The host clears then adds: the durable operation remains until all steps complete, so retry restores the full intended list.
         await playlists.UpdatePlaylist(new PlaylistUpdateRequest
-        { Id = id.Value, UserId = userId, Name = operation.Recipe.Name, Ids = operation.Items, Public = false }).ConfigureAwait(false);
+        { Id = id.Value, UserId = userId, Ids = operation.Items, Public = false }).ConfigureAwait(false);
         var result = operation.Recipe with { PlaylistId = id, UpdatedAt = clock.GetUtcNow() };
         var recipes = (await GetRecipesAsync(userId, ct).ConfigureAwait(false)).Where(r => r.Id != result.Id).Append(result).ToList();
         await store.WriteAsync(userId, RecipesKey, recipes, ct).ConfigureAwait(false);
