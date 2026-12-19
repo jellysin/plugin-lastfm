@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/jellysin/plugin-lastfm/compare/v0.6.0...v0.6.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **favourites:** send a like made while a synchronization runs ([#348](https://github.com/jellysin/plugin-lastfm/issues/348)) ([072ccf1](https://github.com/jellysin/plugin-lastfm/commit/072ccf16a30557a40aaac1d34b90d7a4e102c8d6))
+
 ## [0.6.0](https://github.com/jellysin/plugin-lastfm/compare/v0.5.0...v0.6.0) (2026-12-15)
 
 
