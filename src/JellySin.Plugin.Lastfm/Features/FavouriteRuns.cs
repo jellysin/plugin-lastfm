@@ -189,11 +189,12 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
     {
         try
         {
-            // Last.fm can reject the session during the earlier run without cancelling the token.
-            if (run.IsFollowUp && await favourites.NeedsReconnectAsync(userId, run.Token).ConfigureAwait(false)) return default;
             await slots.WaitAsync(run.Token).ConfigureAwait(false);
             try
             {
+                // Last.fm can reject the session during the earlier run, or while this run waits for a slot,
+                // without cancelling the token; check once the slot is held, right before the work.
+                if (run.IsFollowUp && await favourites.NeedsReconnectAsync(userId, run.Token).ConfigureAwait(false)) return default;
                 var review = await favourites.SyncWithLocalReadAsync(userId, run.Token, () => BeginLocalRead(run)).ConfigureAwait(false);
                 return new(review, null);
             }
