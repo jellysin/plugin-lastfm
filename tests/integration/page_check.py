@@ -10,9 +10,10 @@ approval for a fixed token. No real Last.fm account, application or credential i
 
 The pages phase covers administrator and listener settings, scheduled tasks, metadata downloaders,
 listening and discovery, playlist creation, item links and the standalone page. Then the listener plays a
-track past the scrobble threshold, imports history into the native play counts and enables favourite
-synchronization. The review phase dismisses a Last.fm removal proposal after a native favourite is removed
-and checks that the stand-in received no unlove call. The evidence directory receives screenshots, a result
+track past the scrobble threshold, imports history into the native play counts, enables favourite
+synchronization, and creates and renames playlists back to back (playlist_names.py). The review phase
+dismisses a Last.fm removal proposal after a native favourite is removed and checks that the stand-in
+received no unlove call. The evidence directory receives screenshots, a result
 file per browser phase, the server log, and the stand-in's calls and tunnel record.
 """
 
@@ -41,6 +42,7 @@ from smoke import (  # noqa: E402
     PREFIX, Client, DockerHost, SmokeFailure, add_library, add_server_options, chosen_image, docker, fixture_music,
     remove_container, require, setup_server, wait_music,
 )
+from playlist_names import playlist_name_flow  # noqa: E402
 
 # Python alone, pinned by digest like the server image; the stand-in needs nothing beyond the standard library.
 STAND_IN_IMAGE = "python:3.14.8-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170"
@@ -225,12 +227,19 @@ def favourite_flow(listener: Client, stand_in: StandInContainer, state: dict[str
     return f"seed loved on Last.fm, similar track marked in the library; status {review['status']!r}"
 
 
+def playlist_flow(listener: Client, stand_in: StandInContainer, state: dict[str, Any]) -> str:
+    """Playlists made and renamed back to back keep their recipe names in Jellyfin (playlist_names.py)."""
+    return playlist_name_flow(listener, state["listener"]["id"])
+
+
 def listener_flows(origin: str, stand_in: StandInContainer, state: dict[str, Any]) -> bool:
     """Runs every flow as the connected ordinary user, prints one line each and reports whether all passed."""
     listener = Client(origin)
     listener.authenticate(state["listener"]["name"], state["listener"]["password"])
     passed = True
-    for name, flow in (("playback reaches Last.fm", playback_flow), ("history import", history_flow), ("favourite synchronization", favourite_flow)):
+    flows = (("playback reaches Last.fm", playback_flow), ("history import", history_flow),
+             ("favourite synchronization", favourite_flow), ("playlist names", playlist_flow))
+    for name, flow in flows:
         try:
             print(f"PASS: {name}: {flow(listener, stand_in, state)}", flush=True)
         except SmokeFailure as failure:
@@ -330,8 +339,8 @@ def run(image: str, plugin: Path, evidence: Path) -> None:
                 run_phases(host.origin, stand_in, state, run_file)
             finally:
                 write_evidence(evidence, host, stand_in)
-            print(f"PASS: Jellyfin {host.version}: browser pages, playback, history import, favourite synchronization "
-                  "and removal review. No Last.fm unlove calls.", flush=True)
+            print(f"PASS: Jellyfin {host.version}: browser pages, playback, history import, favourite synchronization, "
+                  "playlist names and removal review. No Last.fm unlove calls.", flush=True)
         finally:
             try:
                 host.cleanup()
