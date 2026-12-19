@@ -28,10 +28,11 @@ function redact(run, detail) {
 }
 
 async function shows(target, selector, expected) {
-  // nosemgrep: javascript_dos_rule-non-literal-regexp, javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - RegExp.escape makes the text a literal; anchored, no nested quantifier
-  const pattern = typeof expected === 'string' ? new RegExp(`^\\s*${RegExp.escape(expected)}\\s*$`) : expected;
-  await target.locator(selector).filter({ hasText: pattern }).waitFor({ state: 'visible', timeout: wait })
-    .catch(() => { throw new Refused(`${selector} did not show ${expected}`); });
+  const refused = () => { throw new Refused(`${selector} did not show ${expected}`); };
+  const located = target.locator(selector).filter({ hasText: expected });
+  await located.waitFor({ state: 'visible', timeout: wait }).catch(refused);
+  // A string must be the whole text; hasText alone also accepts it inside a longer text.
+  if (typeof expected === 'string' && (await located.textContent({ timeout: wait }))?.trim() !== expected) refused();
 }
 
 async function linksTo(link, address, description) {

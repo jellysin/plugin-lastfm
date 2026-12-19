@@ -1,6 +1,6 @@
 """Test evidence directory isolation and browser assertions without starting containers."""
 
-import subprocess  # nosec B404 - runs a fixed Node command on an in-memory fixture
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -111,15 +111,18 @@ function fixture(changes, apiChanges) {
   const contents = { ...values, ...changes };
   const { recipe, item, postStatus = 200 } = { ...api, ...apiChanges };
   const read = selector => [contents[selector] ?? ''].flat();
-  function locator(selector, matches = () => true) {
-    const filter = ({ hasText, hasNotText }) => locator(selector, () => read(selector).some(value =>
+  function locator(selector, kept) {
+    // A filtered locator keeps only the values its filter accepts, as Playwright keeps only matching elements.
+    const shown = () => read(selector).filter(kept ?? (() => true));
+    const matches = () => !kept || shown().length > 0;
+    const filter = ({ hasText, hasNotText }) => locator(selector, value => (kept ?? (() => true))(value) && (
       hasText instanceof RegExp ? hasText.test(value) : hasText ? value.includes(hasText)
         : !value.startsWith(String(hasNotText ?? 'unmatched'))));
     return {
       filter, first: () => locator(selector), locator: (child, options) => locate(selector + ' ' + child, options),
       waitFor: async () => assert.ok(matches(), 'text did not match ' + selector),
       getAttribute: async () => contents[selector + ':href'] ?? null,
-      textContent: async () => read(selector).join(' '),
+      textContent: async () => shown().join(' '),
       count: async () => read(selector).length, isChecked: async () => contents[selector] ?? true,
       click: async () => {}, fill: async () => {}, selectOption: async () => {},
       isVisible: async () => true, isHidden: async () => true, evaluate: async () => true,
@@ -167,6 +170,8 @@ const plants = [
   ['account settings', { '#media-type-exclusions-list label span': 'Music videos' }, /media-type-exclusions-list/],
   ['account settings', { '#scrobble-log-count': 'Could not load scrobble log settings.' }, /scrobble-log-count/],
   ['delivery status', { '#delivery-status': 'Delivery unavailable.' }, /delivery-status/],
+  ['delivery status', { '#delivery-status': '10 saved for delivery · 0 awaiting retry' }, /delivery-status/],
+  ['charts', { '#chart-tracks strong': 'Seed remix' }, /chart-tracks/],
   ['import preview', { '#history-preview-list p:first-child': '0 matched tracks; 2 unmatched or ambiguous.' }, /first-child/],
   ['import preview', { '#history-preview-list p': ['Artist — Seed: 0 → 41'] }, /history-preview-list/],
   ['import preview', { '#history-preview-list .detail': [] }, /last-played dates/],
