@@ -36,7 +36,7 @@ class FakeListener:
     def generate(self, body):
         recipe = body["Id"]
         if recipe == playlist_names.NEW_RECIPE:
-            recipe = f"{len(self.recipes):032x}"
+            recipe = f"{len(self.recipes) + 1:032x}"
         playlist = self.recipes.get(recipe, {}).get("playlistid")
         if playlist is None or self.regenerate_new:
             playlist = f"{len(self.recipes) + 100:032x}"

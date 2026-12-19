@@ -110,6 +110,20 @@ public sealed class PlaylistTests
     }
 
     [Fact]
+    public async Task CancellationDuringTheRenameStartsNoItemWrite()
+    {
+        using var f = new FeatureFixture();
+        await f.InitializeAsync();
+        f.Top.Add(f.AddLocal("Not written").Track);
+        using var cancel = new CancellationTokenSource();
+        var host = new PlaylistHost(f) { OnUpdate = request => { if (request.Ids is null) cancel.Cancel(); } };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            host.Service.GenerateAsync(f.Core.UserId, new(Guid.Empty, "Cancelled", PlaylistSource.Top), cancel.Token));
+        Assert.Single(host.Updates);
+        Assert.Empty(host.ItemUpdates);
+    }
+
+    [Fact]
     public async Task InterruptedRenameIsRepeatedOnRetryBeforeTheItemsWithoutASecondPlaylist()
     {
         using var f = new FeatureFixture();
@@ -197,6 +211,7 @@ public sealed class PlaylistTests
         // Fails the host's clear-then-add item write; FailRename fails a name-only update.
         public bool FailUpdate { get; set; }
         public bool FailRename { get; set; }
+        public Action<PlaylistUpdateRequest>? OnUpdate { get; set; }
 
         public PlaylistHost(FeatureFixture f)
         {
@@ -210,6 +225,7 @@ public sealed class PlaylistTests
             manager.Setup(m => m.UpdatePlaylist(It.IsAny<PlaylistUpdateRequest>())).Returns<PlaylistUpdateRequest>(request =>
             {
                 Updates.Add(request);
+                OnUpdate?.Invoke(request);
                 if (request.Name is not null) Playlist.Name = request.Name;
                 var fail = request.Ids is null ? FailRename : FailUpdate;
                 return fail ? Task.FromException(new IOException("interrupted")) : Task.CompletedTask;

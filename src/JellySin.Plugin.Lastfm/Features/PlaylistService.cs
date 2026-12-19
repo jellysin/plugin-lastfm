@@ -182,6 +182,7 @@ public sealed class PlaylistService(MusicApi api, DiscoveryService discovery, IM
         if (playlist.Name != operation.Recipe.Name)
             await playlists.UpdatePlaylist(new PlaylistUpdateRequest
             { Id = id.Value, UserId = userId, Name = operation.Recipe.Name, Public = false }).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
         // The host clears then adds: the durable operation remains until all steps complete, so retry restores the full intended list.
         await playlists.UpdatePlaylist(new PlaylistUpdateRequest
         { Id = id.Value, UserId = userId, Ids = operation.Items, Public = false }).ConfigureAwait(false);

@@ -159,6 +159,7 @@ public sealed class RotatingPlaylistTests
         var host = new RotatingHost(f) { FailUpdate = true };
         await Assert.ThrowsAsync<IOException>(() => host.Service.GenerateAsync(f.Core.UserId,
             new(Guid.Empty, "Failed", PlaylistSource.Discovery, Limit: 1, RetentionDays: 7), Ct));
+        Assert.Single(host.ItemUpdates);
 
         var history = await f.Core.Store.ReadAsync<Dictionary<Guid, List<PlaylistHistoryEntry>>>(f.Core.UserId, "playlist-history", Ct);
         Assert.True(history is null || history.Count == 0);
@@ -302,6 +303,7 @@ public sealed class RotatingPlaylistTests
         public List<PlaylistCreationRequest> Creations { get; } = [];
         public List<PlaylistUpdateRequest> Updates { get; } = [];
         public List<PlaylistUpdateRequest> ItemUpdates => [.. Updates.Where(u => u.Ids is not null)];
+        // Fails the host's clear-then-add item write; a name-only update still succeeds.
         public bool FailUpdate { get; set; }
 
         public RotatingHost(FeatureFixture f)
@@ -319,7 +321,8 @@ public sealed class RotatingPlaylistTests
             manager.Setup(m => m.UpdatePlaylist(It.IsAny<PlaylistUpdateRequest>())).Returns<PlaylistUpdateRequest>(request =>
             {
                 Updates.Add(request);
-                return FailUpdate ? Task.FromException(new IOException("interrupted")) : Task.CompletedTask;
+                if (request.Name is not null) Playlist.Name = request.Name;
+                return FailUpdate && request.Ids is not null ? Task.FromException(new IOException("interrupted")) : Task.CompletedTask;
             });
             var entities = new Mock<IDiscoveryLibrary>();
             entities.Setup(e => e.GetSeed(f.Core.UserId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
