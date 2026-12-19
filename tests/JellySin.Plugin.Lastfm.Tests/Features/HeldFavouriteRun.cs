@@ -4,7 +4,7 @@ namespace JellySin.Plugin.Lastfm.Tests.Features;
 
 internal static class HeldFavouriteRun
 {
-    /// <summary>Joins before releasing the gate because a released run may finish and a later join would start a second run.</summary>
+    /// <summary>Selects the current run or its follow-up before releasing the gate, then waits for that selection.</summary>
     internal static async Task ReleaseToEndAsync(this FavouriteRuns runs, Guid userId, ManualResetEventSlim release, CancellationToken ct)
     {
         Assert.False(release.IsSet, "The release gate is already set.");

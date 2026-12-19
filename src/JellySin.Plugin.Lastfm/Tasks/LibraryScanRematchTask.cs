@@ -24,9 +24,10 @@ public sealed class LibraryScanRematchTask(AccountService accounts, FavouriteRun
         for (var index = 0; index < total; index++)
         {
             var account = await accounts.GetAsync(ids[index], cancellationToken).ConfigureAwait(false);
-            if (account is not null && !account.NeedsReconnect && !runs.TryStart(ids[index]))
+            // A user who disconnected after the check is skipped; only a full queue or a stopping server ends the loop.
+            if (account is not null && !account.NeedsReconnect && runs.TryStart(ids[index]) is FavouriteStart.Full or FavouriteStart.Stopped)
             {
-                logger.LogInformation("Favourite runs after the library scan stopped at user {User}: too many runs wait.", LogName.Of(ids[index]));
+                logger.LogInformation("Favourite runs after the library scan stopped at user {User}: too many runs wait or the server stops.", LogName.Of(ids[index]));
                 break;
             }
             progress.Report((index + 1) * 100.0 / total);

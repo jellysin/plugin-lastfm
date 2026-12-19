@@ -152,6 +152,7 @@ internal sealed class FakeMusicLibrary : IMusicLibrary, IMusicWriter, ILibraryGe
     public List<(Guid Item, bool Favourite)> FavouriteWrites { get; } = [];
     public List<(Guid Item, int Count, DateTime? Date)> HistoryWrites { get; } = [];
     public Action<CancellationToken>? OnMatch { get; set; }
+    public Action<CancellationToken>? AfterGetFavourites { get; set; }
 
     public MusicMatch Match(Guid userId, MusicTrack track, CancellationToken ct)
     {
@@ -172,7 +173,13 @@ internal sealed class FakeMusicLibrary : IMusicLibrary, IMusicWriter, ILibraryGe
     }
 
     public LocalMusic Get(Guid userId, Guid itemId, CancellationToken ct) { Validate(userId, ct); return Items[itemId]; }
-    public IReadOnlyList<LocalMusic> GetFavourites(Guid userId, CancellationToken ct) { Validate(userId, ct); return Items.Values.Where(v => v.Favourite).ToArray(); }
+    public IReadOnlyList<LocalMusic> GetFavourites(Guid userId, CancellationToken ct)
+    {
+        Validate(userId, ct);
+        var favourites = Items.Values.Where(v => v.Favourite).ToArray();
+        AfterGetFavourites?.Invoke(ct);
+        return favourites;
+    }
     public void SetFavourite(Guid userId, Guid itemId, bool favourite, CancellationToken ct)
     {
         Validate(userId, ct);
