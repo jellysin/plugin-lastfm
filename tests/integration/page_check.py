@@ -8,13 +8,13 @@ authority made for this run; the server trusts nothing else for it. No port open
 the server's own loopback port. The browser's request for Last.fm's approval page is answered with an
 approval for a fixed token. No real Last.fm account, application or credential is used.
 
-The browser half (page_check.mjs) signs in as an administrator and saves the plugin settings and a made-up
-application, connects an ordinary user, and opens charts, recent listens, discovery, account settings,
-delivery status, import preview and disconnect confirmation. Then that user's own client plays a library
-track in real time past the scrobble threshold, imports the listening history into the native play counts
-turns on favourite synchronization and creates and renames playlists back to back (playlist_names.py); each flow must reach the stand-in with the track it names and leave
-the native user data the API reports. The evidence directory receives one screenshot per page, the server
-log, the methods the stand-in answered and its tunnel record.
+The pages phase covers administrator and listener settings, scheduled tasks, metadata downloaders,
+listening and discovery, playlist creation, item links and the standalone page. Then the listener plays a
+track past the scrobble threshold, imports history into the native play counts, enables favourite
+synchronization, and creates and renames playlists back to back (playlist_names.py). The review phase
+dismisses a Last.fm removal proposal after a native favourite is removed and checks that the stand-in
+received no unlove call. The evidence directory receives screenshots, a result
+file per browser phase, the server log, and the stand-in's calls and tunnel record.
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ from playlist_names import playlist_name_flow  # noqa: E402
 STAND_IN_IMAGE = "python:3.14.8-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170"
 STAND_IN_ALIAS = "lastfm-stand-in"
 LISTENER = "PageListener"
+ALBUM = "Smoke Album"
 READY_SECONDS = 30
 TICKS_PER_SECOND = 10_000_000
 # The 65-second fixture counts as heard after half of it; the player reports progress every few seconds until then.
@@ -111,17 +112,33 @@ class StandInContainer:
         require(not failures, "Some uniquely owned page check Docker resources could not be removed.")
 
 
+def wait_for_music_item(admin: Client, path: str, name: str) -> str:
+    deadline = time.monotonic() + READY_SECONDS
+    for _ in range(READY_SECONDS * 2):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        items = admin.request(path, timeout=remaining)["items"]
+        for item in items:
+            if item["name"] == name:
+                return item["id"]
+        time.sleep(0.5)
+    raise SmokeFailure(f"Jellyfin did not scan {name!r} within {READY_SECONDS} seconds.")
+
+
 def prepare_server(host: DockerHost) -> dict[str, Any]:
     password, listener_password = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
     admin = Client(host.origin)
     admin_user = setup_server(admin, password)
     # Named after its title: Jellyfin lists a new track under its file name until the embedded title is read.
-    fixture_music(host.fixture_directory / "Public", SIMILAR_LOCAL)
+    fixture_music(host.fixture_directory / "Public" / ALBUM, SIMILAR_LOCAL, album=ALBUM)
     add_library(admin, "Public")
     admin.request("/Library/Refresh", "POST", expected=204)
     tracks = wait_music(admin)
     seed = next(item["id"] for item in tracks if item["name"] == SEED)
     similar = next(item["id"] for item in tracks if item["name"] == SIMILAR_LOCAL)
+    artist = wait_for_music_item(admin, "/Artists", ARTIST)
+    album = wait_for_music_item(admin, "/Items?recursive=true&includeItemTypes=MusicAlbum", ALBUM)
     listener = admin.request("/Users/New", "POST", {"Name": LISTENER, "Password": listener_password})
     require(not listener["policy"]["isadministrator"], "The ordinary user unexpectedly has administrator rights.")
     listener_client = Client(host.origin)
@@ -129,7 +146,8 @@ def prepare_server(host: DockerHost) -> dict[str, Any]:
     return {"direct": host.origin, "serverId": admin.request("/System/Info/Public")["id"],
             "admin": {"id": admin_user["id"], "token": admin.token},
             "listener": {"name": LISTENER, "password": listener_password, "id": listener["id"], "token": listener_client.token}, "seedItemId": seed, "similarItemId": similar,
-            "lastfmUser": LASTFM_USER, "artist": ARTIST, "seed": SEED, "similarLocal": SIMILAR_LOCAL, "similarRemote": SIMILAR_REMOTE}
+            "artistItemId": artist, "albumItemId": album, "seedPlays": SEED_PLAYS, "similarPlays": SIMILAR_PLAYS,
+            "lastfmUser": LASTFM_USER, "artist": ARTIST, "album": ALBUM, "seed": SEED, "similarLocal": SIMILAR_LOCAL, "similarRemote": SIMILAR_REMOTE}
 
 
 def named(title: str) -> str:
@@ -244,9 +262,65 @@ def write_evidence(evidence: Path, host: DockerHost, stand_in: StandInContainer)
         (evidence / ("stand-in-" + name)).write_text("".join(line + "\n" for line in stand_in.lines(name)), encoding="utf-8")
 
 
+def browser_phase(run_file: Path, phase: str) -> None:
+    try:
+        browser = subprocess.run(  # nosec B603  # noqa: S603 - fixed node invocation with test runner script
+            [  # noqa: S607 - standard node executable for integration test runner
+                "node",
+                str(ROOT / "tests/integration/page_check.mjs"),
+                str(run_file),
+                phase,
+            ],
+            cwd=ROOT, timeout=600, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise SmokeFailure(f"The browser {phase} phase timed out. See the evidence directory.") from None
+    require(browser.returncode == 0,
+            f"The browser {phase} phase failed (exit {browser.returncode}). See the output and evidence directory.")
+
+
+def check_tunnels(stand_in: StandInContainer) -> None:
+    """Raise SmokeFailure when the server rejected the stand-in's certificate.
+
+    Jellyfin's requests for the plugin catalogue and MusicBrainz are refused; only Last.fm tunnel failures matter here.
+    """
+    require(not any(line.startswith(("tls-failed ", "no-request ")) for line in stand_in.lines("tunnels.log")),
+            "The server did not accept the stand-in's certificate for the Last.fm API.")
+
+
+def check_calls(stand_in: StandInContainer) -> None:
+    """Raise SmokeFailure unless the server fetched a session and left every loved track loved."""
+    calls = stand_in.lines("calls.log")
+    require(any(line.endswith(" auth.getSession") for line in calls), "The server never asked the stand-in for a session.")
+    require(not any(line.startswith("POST track.unlove") for line in calls),
+            "The stand-in recorded a track.unlove call during the page check.")
+
+
+def run_phases(origin: str, stand_in: StandInContainer, state: dict[str, Any], run_file: Path) -> None:
+    """Run the pages, the listener flows and the removal review; raise SmokeFailure on the first that fails."""
+    try:
+        browser_phase(run_file, "pages")
+        require(listener_flows(origin, stand_in, state), "A listener flow failed. See the output and evidence directory.")
+        browser_phase(run_file, "review")
+    except SmokeFailure:
+        # A rejected certificate makes the phases fail too, so it is named first.
+        check_tunnels(stand_in)
+        raise
+    check_tunnels(stand_in)
+    check_calls(stand_in)
+
+
+def prepare_evidence(evidence: Path) -> None:
+    """Create the evidence directory if needed and require it to be empty."""
+    evidence.mkdir(parents=True, exist_ok=True)
+    with os.scandir(evidence) as entries:
+        require(next(entries, None) is None,
+                f"Evidence directory {evidence} already contains entries. Pass a new or empty directory with --evidence.")
+
+
 def run(image: str, plugin: Path, evidence: Path) -> None:
     """Run browser and listener flow integration checks against an isolated container; raise SmokeFailure on failure."""
-    evidence.mkdir(parents=True, exist_ok=True)
+    prepare_evidence(evidence)
     with tempfile.TemporaryDirectory(prefix="jellysin-page-check-") as name:
         directory = Path(name)
         (directory / "stand-in").mkdir(mode=0o755)
@@ -261,27 +335,12 @@ def run(image: str, plugin: Path, evidence: Path) -> None:
             run_file = directory / "run.json"
             run_file.write_text(json.dumps(state), encoding="utf-8")
             run_file.chmod(0o600)
-            browser = subprocess.run(  # nosec B603  # noqa: S603 - fixed node invocation with test runner script
-                [  # noqa: S607 - standard node executable for integration test runner
-                    "node",
-                    str(ROOT / "tests/integration/page_check.mjs"),
-                    str(run_file),
-                ],
-                cwd=ROOT, timeout=600, check=False,
-            )
-            # The flows need the connection the browser made; without it they would only repeat its failure.
-            flows = browser.returncode == 0 and listener_flows(host.origin, stand_in, state)
-            write_evidence(evidence, host, stand_in)
-            # Jellyfin itself also asks the proxy for its own hosts (plugin catalogue, MusicBrainz); those refusals are
-            # recorded, not failures. A Last.fm tunnel that carried no request means the server rejected the stand-in.
-            require(not [line for line in stand_in.lines("tunnels.log") if line.startswith(("tls-failed ", "no-request "))],
-                    "The server did not accept the stand-in's certificate for the Last.fm API.")
-            require(any(line.endswith(" auth.getSession") for line in stand_in.lines("calls.log")), "The server never asked the stand-in for a session.")
-            require(browser.returncode == 0, "A page check failed; see the lines above and the evidence directory.")
-            require(flows, "A listener flow failed; see the lines above and the evidence directory.")
-            print(f"PASS: Jellyfin {host.version}: administrator settings, connection, charts, recent listens, discovery, "
-                  "account settings, delivery status, import preview, disconnect confirmation, "
-                  "scrobbling, history import, favourite synchronization and playlist names.", flush=True)
+            try:
+                run_phases(host.origin, stand_in, state, run_file)
+            finally:
+                write_evidence(evidence, host, stand_in)
+            print(f"PASS: Jellyfin {host.version}: browser pages, playback, history import, favourite synchronization, "
+                  "playlist names and removal review. No Last.fm unlove calls.", flush=True)
         finally:
             try:
                 host.cleanup()
@@ -292,7 +351,7 @@ def run(image: str, plugin: Path, evidence: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plugin", type=Path, required=True)
-    parser.add_argument("--evidence", type=Path, required=True, help="Directory for screenshots and logs; keep it out of the repository.")
+    parser.add_argument("--evidence", type=Path, required=True, help="New or empty directory for screenshots and logs.")
     add_server_options(parser)
     args = parser.parse_args()
     try:
