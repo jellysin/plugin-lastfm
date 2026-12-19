@@ -15,7 +15,8 @@ const text = async (target, selector) => ((await target.locator(selector).textCo
 const lastfmMusicUrl = (...segments) => 'https://www.last.fm/music/' + segments
   .map(segment => encodeURIComponent(segment).replaceAll('%20', '+')).join('/');
 const detailsAddress = (run, id) => `${run.origin}/web/index.html#/details?id=${encodeURIComponent(id)}&serverId=${encodeURIComponent(run.serverId)}`;
-const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Jellyfin's JSON writes a Guid as 32 hexadecimal digits without dashes.
+const guid = /^[0-9a-f]{32}$/i;
 const canonicalId = id => typeof id === 'string' ? id.replaceAll('-', '').toLowerCase() : '';
 const publicAddress = address => address.split('?', 1)[0];
 

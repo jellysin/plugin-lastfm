@@ -69,7 +69,8 @@ import assert from 'node:assert/strict';
 import { pageChecks } from './tests/integration/page_check.mjs';
 
 const origin = 'http://fixture.invalid';
-const id = 'a0b1c2d3-0123-4567-89ab-0123456789ab';
+// Jellyfin's JSON writes a Guid as 32 hexadecimal digits without dashes.
+const id = 'a0b1c2d30123456789ab0123456789ab';
 const playlistName = 'Last.fm loved tracks';
 const detail = itemId => origin + '/web/index.html#/details?id=' + itemId + '&serverId=fixture-server';
 const run = { origin, serverId: 'fixture-server', seed: 'Seed', seedPlays: 42, seedItemId: id,
@@ -175,6 +176,7 @@ const plants = [
   ['playlist creation', { '#playlist-list li a:href': detail(id).replace(origin, 'https://other.invalid') }, /playlist link/],
   ['playlist creation', {}, /creation answered HTTP 500/, { postStatus: 500 }],
   ['playlist creation', {}, /creation response/, { recipe: { id, name: playlistName } }],
+  ['playlist creation', {}, /creation response/, { recipe: { playlistId: 'a0b1c2d3-0123-4567-89ab-0123456789ab', name: playlistName } }],
   ['playlist creation', {}, /Jellyfin playlist lookup/, { item: null }],
   ['playlist creation', {}, /Jellyfin playlist lookup/, { item: { ...api.item, Type: 'Audio' } }],
   ['playlist creation', {}, /Jellyfin playlist lookup/, { item: { ...api.item, Name: 'Wrong playlist' } }],
