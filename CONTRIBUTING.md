@@ -86,6 +86,9 @@ a file Praetor renders goes in the gate's `EXCEPTIONS` table with an expiry date
 category, entry date, reason and line numbers, and the gate fails once that date has
 passed. Any other finding of that rule in the file is still reported, and the gate
 checks the table on every run, the self-test included.
+`.config/lefthook/scripts/common.py` needs no row: Praetor renders the suppression into
+the file, on its one `subprocess.Popen` call. The `.standards.yaml` of the Praetor
+repository holds the two expiry dates; no gate here checks them.
 Ruff runs through `tools/ruff_gate.py` in the CI scanners job, with the release pinned in
 `.config/ruff/requirements.txt`. `ruff.toml` lists the Ruff patterns Codacy enables plus
 the five EXE shebang rules, and is the only place to change them; Codacy reported EXE001 on

@@ -119,6 +119,13 @@ class ConfigTests(unittest.TestCase):
         for rule in ("EXE001", "EXE002", "EXE003", "EXE004", "EXE005"):
             self.assertIn(rule, select)
 
+    def test_committed_exceptions_name_one_file_other_than_common(self):
+        """Every per-file row is the plain path of a file, never a pattern or the hook runner Praetor renders."""
+        rows = tomllib.loads(ruff_gate.CONFIG.read_text(encoding="utf-8"))["lint"].get("per-file-ignores", {})
+        common = (ruff_gate.ROOT / ".config/lefthook/scripts/common.py").resolve()
+        paths = {row: (ruff_gate.ROOT / row).resolve() for row in rows}
+        self.assertEqual([row for row, path in paths.items() if not path.is_file() or path == common], [])
+
 
 class ExceptionTests(unittest.TestCase):
     """A per-file exception needs a dated note on the line above it and fails after that date."""
