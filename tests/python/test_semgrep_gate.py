@@ -41,6 +41,11 @@ SEMGREP_SELF_TEST = "          python3 tools/semgrep_gate.py --self-test"
 RUFF_SELF_TEST = "          python3 tools/ruff_gate.py --self-test"
 
 
+def common_rows(exceptions: dict[tuple[str, str], Exemption]) -> list[str]:
+    """Return the paths of the exception rows that name common.py."""
+    return [path for path, _ in exceptions if (ROOT / path).resolve() == ROOT / COMMON]
+
+
 def scanners_python_problems(workflow: str) -> list[str]:
     """Check that the scanners job puts the launcher Python on PATH before both scanners."""
     job = re.search(r"^  scanners:$", workflow, re.MULTILINE)
@@ -336,7 +341,14 @@ class ExceptionTests(unittest.TestCase):
 
     def test_common_has_no_committed_exception(self):
         """The hook runner Praetor renders is scanned without an exception."""
-        self.assertNotIn(COMMON, {path for path, _ in EXCEPTIONS})
+        self.assertEqual(common_rows(EXCEPTIONS), [])
+
+    def test_common_rows_finds_common_and_passes_another_file(self):
+        """A row for common.py is found in each spelling of its path; a row for another file is not."""
+        for path in (COMMON, f"./{COMMON}", str(ROOT / COMMON)):
+            with self.subTest(path=path):
+                self.assertEqual(common_rows({(path, AUDIT_RULE): FIXTURE_EXEMPTION}), [path])
+        self.assertEqual(common_rows(FIXTURE_EXCEPTIONS), [])
 
     def test_excepted_matches_relative_and_absolute_paths(self):
         """excepted is true for relative path and absolute path under ROOT."""
