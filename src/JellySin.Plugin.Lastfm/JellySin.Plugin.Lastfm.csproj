@@ -4,8 +4,9 @@
     <AssemblyName>JellySin.Plugin.Lastfm</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="JellySin.Plugin.Lastfm.Tests" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <PackageReference Include="Jellyfin.Controller" Version="12.0.0" PrivateAssets="all" ExcludeAssets="runtime" />
+    <PackageReference Include="Jellyfin.Controller" Version="12.4.0" PrivateAssets="all" ExcludeAssets="runtime" />
     <EmbeddedResource Include="Web/**/*" />
     <Content Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute" Condition="'$(LASTFM_API_KEY)' != ''">

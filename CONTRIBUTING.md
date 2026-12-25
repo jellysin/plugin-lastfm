@@ -37,11 +37,9 @@ python -m unittest discover -s tests/python
 
 CI also audits npm/NuGet dependencies, checks repository policy and Action pins,
 runs actionlint and Gitleaks, packages the DLL, and exercises real Jellyfin 12
-containers, the oldest supported and the newest, through `tools/smoke.py`
+containers, the oldest supported (`12.4`) and the newest, through `tools/smoke.py`
 (`--server floor` or `--server newest`, the newest started with a published
-server address that the Last.fm sign-in must name as its return), and on Jellyfin
-12.1 (`--server 12.1`) the smoke harness, the library load budget and the native
-userdata check. On the newest server
+server address that the Last.fm sign-in must name as its return). On the newest server
 `tests/integration/proxied_sign_in.py` starts the Last.fm sign-in in a browser
 behind a proxy that ends TLS and compares the server log with the clicks; its
 README section names what it needs to run locally. `tests/integration/page_check.py`
@@ -88,6 +86,14 @@ a file Praetor renders goes in the gate's `EXCEPTIONS` table with an expiry date
 category, entry date, reason and line numbers, and the gate fails once that date has
 passed. Any other finding of that rule in the file is still reported, and the gate
 checks the table on every run, the self-test included.
+`.config/lefthook/scripts/common.py` needs no row in either gate: Praetor renders a
+`noqa` for Ruff S603 and a `nosemgrep` for this rule on its one `subprocess.Popen` call.
+The `.standards.yaml` of the Praetor repository holds the two expiry dates; no gate here
+checks them.
+The next line of that call carries a waiver this repository adds itself, for Bandit B603
+and the Semgrep rule `dangerous-subprocess-use-tainted-env-args`. Codacy reports both and
+the local gates report neither. Praetor does not render this waiver yet, so re-adopting it
+drops the waiver; add it again until the rendered file includes it.
 Ruff runs through `tools/ruff_gate.py` in the CI scanners job, with the release pinned in
 `.config/ruff/requirements.txt`. `ruff.toml` lists the Ruff patterns Codacy enables plus
 the five EXE shebang rules, and is the only place to change them; Codacy reported EXE001 on
@@ -180,7 +186,8 @@ packages:
   the test, benchmark and native probe projects.
 
 Raising the floor changes `targetAbi`, the references and the lockfiles in one pull
-request and ends support for the servers below it.
+request and ends support for the servers below it; the current floor is `12.4.0.0`,
+so Jellyfin 12.0 to 12.3 servers are no longer supported.
 
 `tools/smoke.py` is the only file that names the server images: `floor` is the
 release in `targetAbi`, `newest` the latest Jellyfin 12. CI runs the load, isolation,
@@ -190,10 +197,8 @@ both and the release of `newest` only; `tools/abi_floor.py` also fails when the 
 image or its Renovate rule would leave the floor. Raising the floor changes both
 with it.
 
-An entry named after a release, such as `12.1`, keeps that release because a check
-depends on what changed in it: Jellyfin 12.1 is the first release that hides a
-playlist whose tracks a parental limit blocks, and the smoke harness, the library
-load budget and the native userdata check run there as well. Renovate moves only its digest, and the Python tests fail when the
+An entry named after a release keeps that release because a check depends on what
+changed in it. Renovate moves only its digest, and the Python tests fail when the
 entry, its Renovate rule or the pattern Renovate reads the entries with would let it
 run another release.
 
@@ -224,6 +229,16 @@ and publish a complete release.
 Immutable releases must be
 enabled before publication. Retry by dispatching the same workflow on the same tag;
 never use an upload replacement option or change already published bytes.
+
+At publication, `dist/` contains the plugin ZIP, `release.json`, `checksums.txt`,
+and `sbom.spdx.json`, each paired with a `.sigstore.json` bundle for eight files in total.
+If the publish job fails, dispatch `recover-release.yml` on `main` with the original
+tag and the ID of the failed Release run for that tag while its signed artifact is still available.
+Recovery verifies and publishes the saved files without changing their bytes or the tag.
+`build-signed.yml` keeps the signed artifact for one day, so start recovery within that day.
+After it expires, recovery cannot run; fix the cause and release the next patch version instead.
+Recovery shares the publication queue of the Release workflow for the same tag, so dispatch it only while no Release retry for that tag is waiting; otherwise the waiting retry is replaced.
+A Release dispatch for the tag can likewise replace a waiting recovery; dispatch the recovery again while the signed artifact is still available.
 
 The first release, `0.1.0`, was published this way on 2026-10-17; the record is
 `docs/validation/release-0.1.0.md`. Each later release has its record next to it, such

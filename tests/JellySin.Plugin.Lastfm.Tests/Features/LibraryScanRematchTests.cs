@@ -154,7 +154,7 @@ public sealed class LibraryScanRematchTests
         using var f = new FeatureFixture();
         await f.InitializeAsync();
         f.Runs.Dispose();
-        Assert.False(f.Runs.TryStart(f.Core.UserId));
+        Assert.Equal(FavouriteStart.Stopped, f.Runs.TryStart(f.Core.UserId));
         var task = new LibraryScanRematchTask(f.Core.Accounts, f.Runs, NullLogger<LibraryScanRematchTask>.Instance);
         await task.Run(Mock.Of<IProgress<double>>(), Ct);
         Assert.False(f.Runs.IsRunning(f.Core.UserId));

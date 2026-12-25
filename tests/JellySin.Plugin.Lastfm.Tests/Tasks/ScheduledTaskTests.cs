@@ -133,7 +133,7 @@ public sealed class ScheduledTaskTests
 
         await task.ExecuteAsync(Mock.Of<IProgress<double>>(), ct);
         await updated.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
-        playlists.Verify(p => p.UpdatePlaylist(It.IsAny<PlaylistUpdateRequest>()), Times.Once);
+        playlists.Verify(p => p.UpdatePlaylist(It.Is<PlaylistUpdateRequest>(r => r.Ids != null)), Times.Once);
     }
 
     [Fact]
@@ -155,7 +155,7 @@ public sealed class ScheduledTaskTests
 
         release.Set();
         await firstRun.WaitAsync(TimeSpan.FromSeconds(5), ct);
-        playlists.Verify(p => p.UpdatePlaylist(It.IsAny<PlaylistUpdateRequest>()), Times.Once);
+        playlists.Verify(p => p.UpdatePlaylist(It.Is<PlaylistUpdateRequest>(r => r.Ids != null)), Times.Once);
     }
 
     [Fact]

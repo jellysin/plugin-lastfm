@@ -2,12 +2,14 @@
 
 ## Account connection
 
-The user page opens from the Last.fm row of Jellyfin's user settings using the
-web client session, or lives at `/JellySin/Lastfm/`, prefixed by Jellyfin's configured
-base path. Select **Connect Last.fm**. The browser opens Last.fm; after you allow access
-it returns to the page and the connection completes without a further step. You never
-send a Last.fm password to this plugin. An administrator can connect their own account
-the same way from the plugin's settings page in Jellyfin's web interface.
+The user page opens from the Last.fm row of Jellyfin's user settings using the web client
+session. The row exists only when the server hosts the Jellyfin web client; on a server
+that does not, there is no row and the plugin logs that the entry is unavailable, while
+scrobbling and the administrator settings keep working. Select **Connect Last.fm**.
+The browser opens Last.fm; after you allow access it returns to the page and the
+connection completes without a further step. You never send a Last.fm password to this
+plugin. An administrator can connect their own account the same way from the plugin's
+settings page in Jellyfin's web interface.
 
 A pending attempt belongs to one Jellyfin user and one browser, can be used once
 and expires after 10 minutes. If the return does not connect, start again:
@@ -145,10 +147,12 @@ sent to Last.fm or reverse changes applied to Jellyfin. Last.fm authorization ca
 be revoked separately in its application settings.
 
 Removing the plugin in Jellyfin does not remove this data: the plugin has no step
-that runs at removal. `tests/integration/removal_leftovers.py` checks this; it was run
-on 2026-10-17 against the Jellyfin 12.2.0 image
-(`sha256:357724bf0ae27a672c7cbaa899db2d9abeb13dbd8657ccce750258a4c059d037`) and the
-12.0.0 image (`sha256:baba630419915985442f315f08b0cf46d9f4c8a0cc4bd38e94a6d35751dd5ef5`),
+that runs at removal. `tests/integration/removal_leftovers.py` checks this on the
+12.4 floor in CI (Jellyfin 12.0 to 12.3 servers are no longer supported); it was
+first run on 2026-10-17 against the then-pinned Jellyfin 12.2 image
+(`sha256:357724bf0ae27a672c7cbaa899db2d9abeb13dbd8657ccce750258a4c059d037`) and
+the earlier 12.0 floor image
+(`sha256:baba630419915985442f315f08b0cf46d9f4c8a0cc4bd38e94a6d35751dd5ef5`),
 each once with a build of `012395a` copied into the plugin folder by hand and once
 with the same build packaged as version 0.1.0.0 and installed from a local Plugin
 Repository. Each run connected an
@@ -175,9 +179,10 @@ every release. To move from a canary to a release:
    folder. Connected accounts stay connected; nobody needs to reconnect.
 4. Do not copy a canary into the plugin folder again while the release is installed.
 
-Checked on 2026-10-17 by `tests/integration/catalog_over_canary.py` with the pinned
-Jellyfin 12.0.0 (`jellyfin/jellyfin:12.0@sha256:baba6304…`) and 12.2.0
-(`jellyfin/jellyfin:12.2@sha256:357724bf…`) images. A canary-shaped build 0.0.5.0
+CI repeats `tests/integration/catalog_over_canary.py` on the 12.4 floor; it was
+first checked on 2026-10-17 with the then-pinned Jellyfin 12.0
+(`sha256:baba6304…`) and 12.2 (`sha256:357724bf…`) images, before the floor moved
+to 12.4. A canary-shaped build 0.0.5.0
 sat in the hand-made folder `JellySin.Lastfm`, and a release-shaped 0.1.0.0 package
 came from a local repository. Both servers behaved the same:
 
@@ -359,8 +364,10 @@ server and answer within about ten seconds. A longer run continues on the
 server and the page says so; **Refresh review** shows its result. Closing the
 page does not stop the run. Switching the feature off, a change of the Last.fm
 connection and a server stop do; a request that still waits for a stopped run
-answers with the stored state. One run per user exists at a time, and the
-**Reconcile Last.fm favourites** scheduled task uses the same run.
+answers with the stored state. Requests and the **Reconcile Last.fm favourites**
+scheduled task share the current run until it starts reading the user's Jellyfin
+favourites. Later requests on the same connection share one follow-up run that
+starts after the current run finishes. Reconnecting cancels waiting runs too.
 
 A run handles at most 200 tracks in id order, and the scheduled task starts one
 every five minutes by default, so a large collection takes several runs to reconcile. Once a

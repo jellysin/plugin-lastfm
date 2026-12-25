@@ -10,10 +10,6 @@
   "labels": [
     "dependencies"
   ],
-  "vulnerabilityAlerts": {
-    "enabled": true,
-    "minimumReleaseAge": null
-  },
   "customManagers": [
     {
       "customType": "regex",
@@ -40,6 +36,7 @@
     },
     {
       "customType": "regex",
+      "description": "NuGet versioning reads a bare version as a minimum-version range and custom managers get no range strategy, so the link would resolve to the newest release and never update unless exact four-part regex versioning keeps it pinned.",
       "managerFilePatterns": [
         "/^tools/JellySin\\.CodePolicy/README\\.md$/"
       ],
@@ -48,7 +45,7 @@
       ],
       "depNameTemplate": "SonarAnalyzer.CSharp",
       "datasourceTemplate": "nuget",
-      "versioningTemplate": "nuget"
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\.(?<build>\\d+)$"
     },
     {
       "customType": "regex",
@@ -75,7 +72,7 @@
       "versioningTemplate": "semver"
     },
     {
-      "currentValueTemplate": "HEAD",
+      "currentValueTemplate": "main",
       "customType": "regex",
       "datasourceTemplate": "git-refs",
       "depNameTemplate": "praetor-workflow-engine-pin",
@@ -105,17 +102,17 @@
       "groupName": "GitHub Actions"
     },
     {
-      "description": "The code policy README links the analyzer release its project file pins; one pull request moves both. The Python tests compare the two.",
-      "matchPackageNames": [
-        "SonarAnalyzer.CSharp"
-      ],
-      "groupName": "SonarAnalyzer.CSharp"
-    },
-    {
       "matchUpdateTypes": [
         "major"
       ],
       "groupName": null
+    },
+    {
+      "description": "The code policy README links the analyzer release its project file pins; one pull request moves both. The Python tests compare the two. Keep this rule after the major-update rule so major analyzer updates stay grouped.",
+      "matchPackageNames": [
+        "SonarAnalyzer.CSharp"
+      ],
+      "groupName": "SonarAnalyzer.CSharp"
     },
     {
       "matchPackageNames": [
@@ -143,27 +140,7 @@
       "matchDepTypes": [
         "floor"
       ],
-      "allowedVersions": "/^12\\.0(?:\\.|$)/"
-    },
-    {
-      "description": "A server image named after a release in tools/smoke.py keeps that release; only its digest moves. The Python tests compare this pattern with the entry.",
-      "matchPackageNames": [
-        "jellyfin/jellyfin"
-      ],
-      "matchDepTypes": [
-        "12.1"
-      ],
-      "allowedVersions": "/^12\\.1(?:\\.|$)/"
-    },
-    {
-      "description": "A server image named after a release in tools/smoke.py keeps that release; only its digest moves. The Python tests compare this pattern with the entry.",
-      "matchPackageNames": [
-        "jellyfin/jellyfin"
-      ],
-      "matchDepTypes": [
-        "12.2"
-      ],
-      "allowedVersions": "/^12\\.2(?:\\.|$)/"
+      "allowedVersions": "/^12\\.4(?:\\.|$)/"
     },
     {
       "description": "praetor-managed files: praetorctl adopt ships their updates and praetorctl audit locks them byte for byte",

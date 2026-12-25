@@ -9,7 +9,7 @@
 
   <!-- badge block: groups in the fleet README standard's fixed order -->
   <!-- 1 release/version -->
-  [![Release](https://img.shields.io/static/v1?label=release&message=v0.5.0&style=for-the-badge&color=3b82f6&labelColor=111a35)](https://github.com/jellysin/plugin-lastfm/releases) <!-- x-release-please-version -->
+  [![Release](https://img.shields.io/static/v1?label=release&message=v0.6.0&style=for-the-badge&color=3b82f6&labelColor=111a35)](https://github.com/jellysin/plugin-lastfm/releases) <!-- x-release-please-version -->
   <!-- 2 CI/build -->
   [![CI](https://github.com/jellysin/plugin-lastfm/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/jellysin/plugin-lastfm/actions/workflows/ci.yml)
   <!-- 3 security/scorecard -->
@@ -22,6 +22,8 @@
   [![Conventional Commits](https://img.shields.io/badge/Commits-Conventional-8b5cf6?style=for-the-badge&logo=conventionalcommits&logoColor=white&labelColor=111a35)](CONTRIBUTING.md)
   <!-- 5 licence -->
   [![License](https://img.shields.io/badge/License-EUPL--1.2_·_CC--BY--SA--4.0-3b82f6?style=for-the-badge&labelColor=111a35)](LICENSE)
+  <!-- 6 support -->
+  [![Discord](https://img.shields.io/badge/Discord-join-3b82f6?style=for-the-badge&labelColor=111a35&logo=discord&logoColor=white)](https://discord.gg/xrNmh56vb7)
 
   **Last.fm music integration for Jellyfin 12 — scrobbling, favourites, insights, discovery and playlists**
 
@@ -68,7 +70,8 @@ account. Last.fm passwords and session keys are never entered into the dashboard
 
 ### Installation after the first release
 
-1. Run Jellyfin 12 and add the **JellySin Plugin Repository** in the administrator dashboard:
+1. Run Jellyfin 12.4 or later and add the **JellySin Plugin Repository** in the
+   administrator dashboard:
    `https://raw.githubusercontent.com/jellysin/repo/main/manifest.json`.
 2. Install **JellySin Last.fm** when it appears in the Plugin Repository, then restart Jellyfin.
 3. As administrator, open the plugin's settings page and select **Connect Last.fm**
@@ -76,10 +79,11 @@ account. Last.fm passwords and session keys are never entered into the dashboard
 4. Every other user opens the Last.fm row of Jellyfin's user settings, selects
    **Connect Last.fm** and enables the features they want for their account.
 
-Jellyfin 10.11 is unsupported. Users of the older Last.fm plugin must remove it,
-restart Jellyfin and reconnect their accounts in this plugin. The new GUID is
-`2034650d-a290-4a16-b195-89fb44cfb932`; old credentials and XML settings are not
-silently copied. See [migration](docs/migration.md).
+Jellyfin 10.11 and Jellyfin 12.0 to 12.3 are unsupported. Users of the older
+Last.fm plugin must remove it, restart Jellyfin and reconnect their accounts in
+this plugin. The new GUID is `2034650d-a290-4a16-b195-89fb44cfb932`; old
+credentials and XML settings are not silently copied. See
+[migration](docs/migration.md).
 
 ### Removing the plugin
 
@@ -92,9 +96,10 @@ server, and Last.fm keeps each authorization until its user revokes it there.
 
 ### Jellyfin versions and clients
 
-The plugin is compiled against Jellyfin 12.0.0 and supports Jellyfin 12 from there
-up. Every change is checked on Jellyfin 12.0.0, 12.1.0 and 12.2.0; [release readiness](docs/release-readiness.md) names what each check
-covers.
+The plugin is compiled against Jellyfin 12.4.0 and supports Jellyfin 12.4 and
+later; Jellyfin 12.0 to 12.3 servers are no longer supported. Every change is
+checked on Jellyfin 12.4; [release readiness](docs/release-readiness.md) names
+what each check covers.
 
 Scrobbling reads the playback reports the server receives, whichever client sends
 them; a client that reports no playback to the server produces no listen. Some

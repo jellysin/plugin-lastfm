@@ -2,6 +2,6 @@
   <PropertyGroup><OutputType>Exe</OutputType><IsPackable>false</IsPackable></PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/JellySin.Plugin.Lastfm/JellySin.Plugin.Lastfm.csproj" />
-    <PackageReference Include="Jellyfin.Controller" Version="12.0.0" />
+    <PackageReference Include="Jellyfin.Controller" Version="12.4.0" />
   </ItemGroup>
 </Project>

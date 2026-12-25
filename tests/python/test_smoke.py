@@ -49,14 +49,14 @@ def pin_drift(images, updates):
     return wrong
 
 
-def changed(rule=None, manager=None, target="12.1"):
+def changed(rule=None, manager=None, target="12.4", updates=None):
     """Return the update configuration with the target release rule or the server pattern replaced."""
-    updates = copy.deepcopy(UPDATES)
+    base = copy.deepcopy(updates if updates is not None else UPDATES)
     if manager:
-        updates["customManagers"][1]["matchStrings"] = [updates["customManagers"][1]["matchStrings"][0].replace(*manager)]
+        base["customManagers"][1]["matchStrings"] = [base["customManagers"][1]["matchStrings"][0].replace(*manager)]
     if rule is not None:
-        updates["packageRules"] = [entry for entry in updates["packageRules"] if entry.get("matchDepTypes") != [target]] + rule
-    return updates
+        base["packageRules"] = [entry for entry in base["packageRules"] if entry.get("matchDepTypes") != [target]] + rule
+    return base
 
 
 def chosen(*arguments):
@@ -121,7 +121,7 @@ class AnswerTests(unittest.TestCase):
 
 class ServerChoiceTests(unittest.TestCase):
     def test_every_pinned_server_carries_a_release_and_a_digest(self):
-        self.assertEqual(["12.1", "12.2", "floor", "newest"], sorted(IMAGES))
+        self.assertEqual(["floor", "newest"], sorted(IMAGES))
         for image in IMAGES.values():
             self.assertIsNotNone(smoke.IMAGE_TAG.fullmatch(image), image)
 
@@ -130,19 +130,23 @@ class ServerChoiceTests(unittest.TestCase):
 
     def test_pin_the_update_bot_could_lose_or_move_is_named(self):
         planted = []
-        for release in ("12.1", "12.2"):
-            escaped = release.replace(".", r"\.")
-            narrow = {"matchDepTypes": [release], "allowedVersions": f"/^{escaped}(?:\\.|$)/"}
-            unheld = f"{release}: no single update rule holds it at its release"
-            planted.extend([
-                (f"{release}: the image names another release", {release: "jellyfin/jellyfin:99.0" + DIGEST}, UPDATES),
-                (unheld, IMAGES, changed(rule=[], target=release)),
-                (unheld, IMAGES, changed(rule=[narrow, narrow], target=release)),
-                (unheld, IMAGES, changed(rule=[narrow | {"allowedVersions": "/^12(?:\\.|$)/"}], target=release)),
-                (unheld, IMAGES, changed(rule=[narrow | {"allowedVersions": f"/^{escaped}/"}], target=release)),
-                (unheld, IMAGES, changed(rule=[narrow | {"allowedVersions": release}], target=release)),
-                (f"{release}: not read by the update bot", {release: IMAGES[release]}, changed(manager=("|[0-9]+\\.[0-9]+", ""))),
-            ])
+        release = "12.5"
+        escaped = release.replace(".", r"\.")
+        narrow = {"matchDepTypes": [release], "allowedVersions": f"/^{escaped}(?:\\.|$)/"}
+        unheld = f"{release}: no single update rule holds it at its release"
+        with_release = IMAGES | {release: f"jellyfin/jellyfin:{release}" + DIGEST}
+        held_updates = copy.deepcopy(UPDATES)
+        held_updates["packageRules"].append(narrow)
+        planted.extend([
+            (f"{release}: the image names another release", {release: "jellyfin/jellyfin:99.0" + DIGEST}, held_updates),
+            (unheld, with_release, UPDATES),
+            (unheld, with_release, changed(rule=[narrow, narrow], target=release, updates=held_updates)),
+            (unheld, with_release, changed(rule=[narrow | {"allowedVersions": "/^12(?:\\.|$)/"}], target=release, updates=held_updates)),
+            (unheld, with_release, changed(rule=[narrow | {"allowedVersions": f"/^{escaped}/"}], target=release, updates=held_updates)),
+            (unheld, with_release, changed(rule=[narrow | {"allowedVersions": release}], target=release, updates=held_updates)),
+            (f"{release}: not read by the update bot", {release: with_release[release]}, changed(manager=("|[0-9]+\\.[0-9]+", ""), updates=held_updates)),
+            ("floor: not read by the update bot", IMAGES, changed(manager=("floor|", ""))),
+        ])
         planted.append(("spare: not read by the update bot", {"spare": IMAGES["newest"]}, UPDATES))
         for number, (named, images, updates) in enumerate(planted):
             with self.subTest(number=number, named=named):
@@ -151,12 +155,12 @@ class ServerChoiceTests(unittest.TestCase):
     def test_named_server_selects_its_pinned_image(self):
         self.assertEqual(IMAGES["floor"], chosen("--server", "floor"))
         self.assertEqual(IMAGES[DEFAULT_SERVER], chosen())
-        self.assertEqual("jellyfin/jellyfin:12.1" + DIGEST, chosen("--image", "jellyfin/jellyfin:12.1" + DIGEST))
+        self.assertEqual("jellyfin/jellyfin:12.4" + DIGEST, chosen("--image", "jellyfin/jellyfin:12.4" + DIGEST))
 
     def test_refuses_an_unpinned_or_doubly_named_server(self):
         refused = {
-            "image without a digest": ["--image", "jellyfin/jellyfin:12.2"],
-            "server and image together": ["--server", "floor", "--image", "jellyfin/jellyfin:12.2" + DIGEST],
+            "image without a digest": ["--image", "jellyfin/jellyfin:12.4"],
+            "server and image together": ["--server", "floor", "--image", "jellyfin/jellyfin:12.4" + DIGEST],
             "unknown server": ["--server", "latest"],
         }
         for label, arguments in refused.items():
@@ -167,12 +171,12 @@ class ServerChoiceTests(unittest.TestCase):
 
 class ReleaseTests(unittest.TestCase):
     def test_accepts_the_release_the_tag_names(self):
-        for tag, version in (("12.0", "12.0.0"), ("12.0", "12.0.4"), ("12.2.1", "12.2.1"), ("12.2.0", "12.2.3")):
+        for tag, version in (("12.4", "12.4.0"), ("12.4", "12.4.4"), ("12.5.1", "12.5.1"), ("12.5.0", "12.5.3")):
             require_release(f"jellyfin/jellyfin:{tag}{DIGEST}", version)
         require_release("registry.invalid/other:nightly" + DIGEST, "12.9.0")
 
     def test_refuses_another_release_than_the_tag_names(self):
-        for tag, version in (("12.0", "12.2.0"), ("12.2", "12.0.0"), ("12.0", "12.01.0"), ("12.0", ""), ("12.2", "13.2.0")):
+        for tag, version in (("12.4", "12.5.0"), ("12.5", "12.4.0"), ("12.4", "12.04.0"), ("12.4", ""), ("12.5", "13.5.0")):
             with self.subTest(tag=tag, version=version), self.assertRaisesRegex(SmokeFailure, "not the release its image tag names"):
                 require_release(f"jellyfin/jellyfin:{tag}{DIGEST}", version)
 

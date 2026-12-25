@@ -4,16 +4,26 @@ JellySin Last.fm is a new plugin for Jellyfin 12, with a new GUID:
 `2034650d-a290-4a16-b195-89fb44cfb932`. It uses the JellySin Plugin Repository.
 It does not replace an older plugin automatically and cannot run on Jellyfin 10.11.
 
-The plugin is in development; the first release is [0.1.0](https://github.com/jellysin/plugin-lastfm/releases/tag/v0.1.0). To move to it:
+The plugin is in development; the first release is [0.1.0](https://github.com/jellysin/plugin-lastfm/releases/tag/v0.1.0).
+
+Before you start, check that the server hosts the Jellyfin web client. A server that
+does not host it gets no Last.fm row in user settings, and the plugin logs that the
+entry is unavailable, so users could not connect in step 4 after step 2 has removed
+the previous plugin.
+
+To move to JellySin Last.fm:
 
 1. Back up the Jellyfin configuration and plugin data directories.
 2. Disable the previous Last.fm plugin's scrobbling and favourite synchronization,
    then uninstall that plugin and restart Jellyfin. JellySin suppresses listening
    delivery while it detects the legacy plugin, to prevent duplicate submissions.
-3. Add `https://raw.githubusercontent.com/jellysin/repo/main/manifest.json` in
-   Jellyfin's plugin repository settings and install JellySin Last.fm. Restart Jellyfin.
-4. Open `/JellySin/Lastfm/` under the server's existing base path. Sign in to Jellyfin
-   and connect each user's Last.fm account through Last.fm's authorization page.
+3. Update the server to Jellyfin 12.4 or later; Jellyfin 12.0 to 12.3 mark this plugin
+   incompatible. Add `https://raw.githubusercontent.com/jellysin/repo/main/manifest.json`
+   in Jellyfin's plugin repository settings and install JellySin Last.fm. Restart
+   Jellyfin.
+4. Each user opens the Last.fm row of Jellyfin's user settings and selects
+   **Connect Last.fm**. The browser opens Last.fm's authorization page and returns
+   connected; there is no separate page and no second Jellyfin sign-in.
 5. Enable scrobbling and optional music features for that account. Review favourite
    removals and history import previews before applying changes.
 

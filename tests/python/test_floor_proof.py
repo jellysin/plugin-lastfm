@@ -32,7 +32,7 @@ def refuse(words):
     sys.exit(1)
 if not agree:
     refuse("Runtime dependency version differs from lock")
-at_floor = version == "12.0.0"
+at_floor = version == "12.4.0"
 if mode == "accepts everything" or (at_floor and mode != "refuses the floor too"):
     write()
 elif mode == "honest" or mode == "refuses the floor too":
@@ -47,7 +47,7 @@ elif mode == "names the floor and succeeds":
 '''.replace("REFUSAL", repr(REFUSAL))
 
 
-def documents(version="12.0.0"):
+def documents(version="12.4.0"):
     key = f"{REFERENCE}/{version}"
     return {
         "nuget-lock-path": {"version": 1, "dependencies": {FRAMEWORK: {REFERENCE: {"type": "Direct", "requested": f"[{version}, )", "resolved": version}}}},
@@ -104,16 +104,18 @@ class FloorProofTests(unittest.TestCase):
 
     def test_planted_references_move_all_three_documents_and_leave_the_originals(self):
         original = documents()
-        changed = moved(original, "12.1.0")
-        self.assertEqual(documents("12.1.0"), changed)
+        for planted_version in ("12.3.0", "12.5.0"):
+            changed = moved(original, planted_version)
+            self.assertEqual(documents(planted_version), changed)
         self.assertEqual(documents(), original)
-        self.assertEqual({"at the floor": "12.0.0", "above the floor": "12.1.0", "below the floor": "11.0.0"}, cases(original))
+        self.assertEqual({"at the floor": "12.4.0", "above the floor": "12.5.0", "below the floor": "12.3.0"}, cases(original))
+        self.assertEqual({"at the floor": "14.0.0", "above the floor": "14.1.0", "below the floor": "13.0.0"}, cases(documents("14.0.0")))
 
     def test_refuses_a_runtime_list_without_one_plain_release_of_the_reference(self):
         refused = {
             "absent": [],
-            "twice": [{"id": REFERENCE, "version": "12.0.0"}] * 2,
-            "not a release": [{"id": REFERENCE, "version": "12.0"}],
+            "twice": [{"id": REFERENCE, "version": "12.4.0"}] * 2,
+            "not a release": [{"id": REFERENCE, "version": "12.4"}],
         }
         for label, entries in refused.items():
             with self.subTest(label), self.assertRaises(ProofError):

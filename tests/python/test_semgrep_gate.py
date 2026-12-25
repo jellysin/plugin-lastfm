@@ -1,6 +1,5 @@
 """The Semgrep gate reads one pinned release, scans only source suffixes and knows which planted lines to expect."""
 
-import ast
 import contextlib
 from datetime import date, timedelta
 import io
@@ -29,45 +28,22 @@ EXPECTED_AUDIT_RULES = (
     "r/python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit",
 )
 COMMON = ".config/lefthook/scripts/common.py"
-# The committed common.py exception: its expiry and lines come from tools/semgrep_gate.py, so a renewal or a
-# re-adoption that moves the excepted calls does not need a test edit.
-COMMON_EXEMPTION = EXCEPTIONS[(COMMON, AUDIT_RULE)]
-FIRST_LINE = COMMON_EXEMPTION.lines[0]
-SECOND_LINE = COMMON_EXEMPTION.lines[-1]
-# A common.py line the exception does not name.
-UNEXCEPTED_LINE = max(COMMON_EXEMPTION.lines) + 1
-AFTER_COMMITTED_EXPIRY = date.fromisoformat(COMMON_EXEMPTION.expires) + timedelta(days=1)
+# A fixture row, so the exception tests need no committed exception.
+FIXTURE = "tools/fixture.py"
+FIXTURE_EXEMPTION = Exemption("2026-11-20", "C", "2026-11-10", "fixture row", lines=(12, 34))
+FIXTURE_EXCEPTIONS = {(FIXTURE, AUDIT_RULE): FIXTURE_EXEMPTION}
+FIRST_LINE, SECOND_LINE = FIXTURE_EXEMPTION.lines
+# A fixture line the exception does not name.
+UNEXCEPTED_LINE = SECOND_LINE + 1
+AFTER_EXPIRY = date.fromisoformat(FIXTURE_EXEMPTION.expires) + timedelta(days=1)
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 SEMGREP_SELF_TEST = "          python3 tools/semgrep_gate.py --self-test"
 RUFF_SELF_TEST = "          python3 tools/ruff_gate.py --self-test"
 
 
-def subprocess_popen_lines(source: str) -> list[int]:
-    """Return the starting lines of subprocess.Popen calls in Python source."""
-    tree = ast.parse(source)
-    module_names = set()
-    popen_names = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            module_names.update(alias.asname or alias.name for alias in node.names if alias.name == "subprocess")
-        elif isinstance(node, ast.ImportFrom) and node.module == "subprocess" and node.level == 0:
-            popen_names.update(alias.asname or alias.name for alias in node.names if alias.name == "Popen")
-
-    lines = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        function = node.func
-        if isinstance(function, ast.Name) and function.id in popen_names:
-            lines.append(node.lineno)
-        elif (
-            isinstance(function, ast.Attribute)
-            and function.attr == "Popen"
-            and isinstance(function.value, ast.Name)
-            and function.value.id in module_names
-        ):
-            lines.append(node.lineno)
-    return lines
+def common_rows(exceptions: dict[tuple[str, str], Exemption]) -> list[str]:
+    """Return the paths of the exception rows that name common.py."""
+    return [path for path, _ in exceptions if (ROOT / path).resolve() == ROOT / COMMON]
 
 
 def scanners_python_problems(workflow: str) -> list[str]:
@@ -89,7 +65,8 @@ def scanners_python_problems(workflow: str) -> list[str]:
         return ["scanners job is missing actions/setup-python"]
     setup_index, setup_step = setup
     version = re.search(r"^          python-version:([^#\n]+)", setup_step, re.MULTILINE)
-    if version is None or version[1].strip().strip("\"'") != semgrep_gate.SEMGREP_PYTHON:
+    allowed_version = rf"\A{re.escape(semgrep_gate.SEMGREP_PYTHON)}(?:\.[0-9]+)?\Z"
+    if version is None or re.fullmatch(allowed_version, version[1].strip().strip("\"'")) is None:
         return [f"scanners setup-python must use Python {semgrep_gate.SEMGREP_PYTHON}"]
     problems = []
     for scanner, command in (("Semgrep", SEMGREP_SELF_TEST), ("Ruff", RUFF_SELF_TEST)):
@@ -151,6 +128,66 @@ class ScannersPythonTests(unittest.TestCase):
                 changed = workflow.replace(command + "\n", "")
                 self.assertNotEqual(workflow, changed)
                 self.assertIn(f"must run before the {scanner} self-test", " ".join(scanners_python_problems(changed)))
+
+    def with_scanners_python(self, workflow: str, setting: str) -> str:
+        """Return workflow with the scanners setup-python python-version set to setting."""
+        setup_at = workflow.index("\n      - uses: actions/setup-python@", workflow.index("\n  scanners:\n"))
+        line = re.search(r"^          python-version:[^\n]*$", workflow[setup_at:], re.MULTILINE)
+        if line is None:
+            self.fail("scanners setup-python is missing python-version")
+        suffix = f" {setting}" if setting else ""
+        return workflow[:setup_at + line.start()] + f"          python-version:{suffix}" + workflow[setup_at + line.end():]
+
+    @staticmethod
+    def launcher_versions() -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Return the python-version settings accepted and refused for the launcher line SEMGREP_PYTHON."""
+        line = semgrep_gate.SEMGREP_PYTHON
+        major, minor = (int(part) for part in line.split("."))
+        accepted = (f'"{line}"', f'"{line}.11"', f"'{line}.11'", f"{line}.0")
+        refused = (
+            f'"{major}.{minor - 1}"', f'"{major}.{minor + 1}"', f'"{line}0"', f'"{line}.x"', f'"{line}rc1"',
+            '""', "''", "", f'"{line}."', f'"{line}.11.1"', f'"{major}x{minor}"',
+        )
+        return accepted, refused
+
+    def check_launcher_versions(self, workflow: str) -> None:
+        """Assert that the scanners check accepts and refuses the versions derived from the launcher line."""
+        accepted, refused = self.launcher_versions()
+        for setting in accepted:
+            with self.subTest(line=semgrep_gate.SEMGREP_PYTHON, accepted=setting):
+                self.assertEqual(scanners_python_problems(self.with_scanners_python(workflow, setting)), [])
+        expected = [f"scanners setup-python must use Python {semgrep_gate.SEMGREP_PYTHON}"]
+        for setting in refused:
+            with self.subTest(line=semgrep_gate.SEMGREP_PYTHON, refused=setting):
+                self.assertEqual(scanners_python_problems(self.with_scanners_python(workflow, setting)), expected)
+
+    def test_accepts_patch_pin_of_the_launcher_python(self):
+        """Both the minor line and a patch pin of that minor are accepted."""
+        workflow = CI.read_text(encoding="utf-8")
+        for accepted in self.launcher_versions()[0]:
+            with self.subTest(version=accepted):
+                self.assertEqual(scanners_python_problems(self.with_scanners_python(workflow, accepted)), [])
+
+    def test_refuses_python_versions_outside_the_launcher_minor(self):
+        """Other minors, pre-releases, non-numeric patches and empty versions are refused."""
+        workflow = CI.read_text(encoding="utf-8")
+        expected = [f"scanners setup-python must use Python {semgrep_gate.SEMGREP_PYTHON}"]
+        for refused in self.launcher_versions()[1]:
+            with self.subTest(version=refused):
+                self.assertEqual(scanners_python_problems(self.with_scanners_python(workflow, refused)), expected)
+
+    def test_versions_follow_a_moved_launcher_line(self):
+        """When SEMGREP_PYTHON moves to another line, the derived versions move with it and the old line is refused."""
+        workflow = CI.read_text(encoding="utf-8")
+        old_line = semgrep_gate.SEMGREP_PYTHON
+        major, minor = (int(part) for part in old_line.split("."))
+        for moved in (f"{major}.{minor + 1}", f"{major}.{minor + 10}"):
+            with self.subTest(moved=moved), mock.patch.object(semgrep_gate, "SEMGREP_PYTHON", moved):
+                self.check_launcher_versions(workflow)
+                self.assertEqual(
+                    scanners_python_problems(self.with_scanners_python(workflow, f'"{old_line}"')),
+                    [f"scanners setup-python must use Python {moved}"],
+                )
 
 
 class PinTests(unittest.TestCase):
@@ -256,39 +293,6 @@ class PlantedTests(unittest.TestCase):
 
 
 class ExceptionTests(unittest.TestCase):
-    def test_finds_subprocess_popen(self):
-        """A qualified Popen call is reported."""
-        self.assertEqual(subprocess_popen_lines("import subprocess\nsubprocess.Popen([])\n"), [2])
-
-    def test_finds_aliased_subprocess_popen(self):
-        """A Popen call through a module alias is reported."""
-        self.assertEqual(subprocess_popen_lines("import subprocess as sp\nsp.Popen([])\n"), [2])
-
-    def test_finds_imported_popen(self):
-        """A directly imported Popen call is reported."""
-        self.assertEqual(subprocess_popen_lines("from subprocess import Popen\nPopen([])\n"), [2])
-
-    def test_finds_aliased_imported_popen(self):
-        """A call through a directly imported Popen alias is reported."""
-        self.assertEqual(subprocess_popen_lines("from subprocess import Popen as P\nP([])\n"), [2])
-
-    def test_reports_multiline_call_start(self):
-        """A multiline call is reported at its starting line."""
-        self.assertEqual(subprocess_popen_lines("import subprocess\nsubprocess.Popen(\n    []\n)\n"), [2])
-
-    def test_preserves_multiple_calls_on_one_line(self):
-        """Each call on a shared line is reported."""
-        source = "import subprocess\nsubprocess.Popen([]); subprocess.Popen([])\n"
-        self.assertEqual(subprocess_popen_lines(source), [2, 2])
-
-    def test_ignores_other_popen_attribute(self):
-        """A Popen attribute from another module is ignored."""
-        self.assertEqual(subprocess_popen_lines("import other\nother.Popen([])\n"), [])
-
-    def test_ignores_os_popen(self):
-        """An os.popen call is ignored."""
-        self.assertEqual(subprocess_popen_lines("import os\nos.popen('command')\n"), [])
-
     def test_accepts_before_expiry(self):
         """An exception is accepted before its expiry date."""
         exceptions = {("a.py", AUDIT_RULE): Exemption("2026-11-20", "C", "2026-11-10", "reason", (1,))}
@@ -335,32 +339,36 @@ class ExceptionTests(unittest.TestCase):
         """The committed EXCEPTIONS give no problem on 2026-11-10."""
         self.assertEqual(exception_problems(EXCEPTIONS, date(2026, 11, 10)), [])
 
-    def test_common_exemption_lines_start_the_excepted_calls(self):
-        """The excepted lines equal the subprocess.Popen call lines of common.py."""
-        source = (ROOT / COMMON).read_text(encoding="utf-8")
-        configured_lines = sorted(COMMON_EXEMPTION.lines)
-        call_lines = sorted(subprocess_popen_lines(source))
-        self.assertEqual(configured_lines, call_lines, f"{COMMON}: configured lines {configured_lines}, parsed call lines {call_lines}")
+    def test_common_has_no_committed_exception(self):
+        """The hook runner Praetor renders is scanned without an exception."""
+        self.assertEqual(common_rows(EXCEPTIONS), [])
+
+    def test_common_rows_finds_common_and_passes_another_file(self):
+        """A row for common.py is found in each spelling of its path; a row for another file is not."""
+        for path in (COMMON, f"./{COMMON}", str(ROOT / COMMON)):
+            with self.subTest(path=path):
+                self.assertEqual(common_rows({(path, AUDIT_RULE): FIXTURE_EXEMPTION}), [path])
+        self.assertEqual(common_rows(FIXTURE_EXCEPTIONS), [])
 
     def test_excepted_matches_relative_and_absolute_paths(self):
         """excepted is true for relative path and absolute path under ROOT."""
         rel_finding = {
-            "path": ".config/lefthook/scripts/common.py",
+            "path": FIXTURE,
             "check_id": AUDIT_RULE,
             "start": {"line": FIRST_LINE},
         }
         abs_finding = {
-            "path": str(ROOT / ".config/lefthook/scripts/common.py"),
+            "path": str(ROOT / FIXTURE),
             "check_id": AUDIT_RULE,
             "start": {"line": SECOND_LINE},
         }
-        self.assertTrue(excepted(rel_finding, EXCEPTIONS))
-        self.assertTrue(excepted(abs_finding, EXCEPTIONS))
+        self.assertTrue(excepted(rel_finding, FIXTURE_EXCEPTIONS))
+        self.assertTrue(excepted(abs_finding, FIXTURE_EXCEPTIONS))
 
     def test_excepted_false_for_another_rule_or_file(self):
         """excepted is false for another rule on the file and the same rule on another file."""
         other_rule = {
-            "path": ".config/lefthook/scripts/common.py",
+            "path": FIXTURE,
             "check_id": "other.rule",
             "start": {"line": FIRST_LINE},
         }
@@ -369,17 +377,17 @@ class ExceptionTests(unittest.TestCase):
             "check_id": AUDIT_RULE,
             "start": {"line": FIRST_LINE},
         }
-        self.assertFalse(excepted(other_rule, EXCEPTIONS))
-        self.assertFalse(excepted(other_file, EXCEPTIONS))
+        self.assertFalse(excepted(other_rule, FIXTURE_EXCEPTIONS))
+        self.assertFalse(excepted(other_file, FIXTURE_EXCEPTIONS))
 
     def test_excepted_false_for_line_outside_lines(self):
         """excepted is false for an excepted file and rule on a line outside lines."""
         finding = {
-            "path": ".config/lefthook/scripts/common.py",
+            "path": FIXTURE,
             "check_id": AUDIT_RULE,
             "start": {"line": UNEXCEPTED_LINE},
         }
-        self.assertFalse(excepted(finding, EXCEPTIONS))
+        self.assertFalse(excepted(finding, FIXTURE_EXCEPTIONS))
 
     def test_refuses_empty_lines(self):
         """exception_problems refuses an exception entry with empty lines."""
@@ -402,12 +410,13 @@ class MainTests(unittest.TestCase):
         findings: list[dict] | tuple = (),
         targets: tuple[str, ...] | list[str] = ("a.py",),
     ) -> tuple[int, mock.MagicMock, str]:
-        """Run main with launcher, date, scanned, run and stderr patched; return status, the run mock and stderr."""
+        """Run main with launcher, date, exceptions, scanned, run and stderr patched; return status, run mock, stderr."""
         stderr = io.StringIO()
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.object(semgrep_gate, "launcher", return_value=["semgrep"]))
             mock_date = stack.enter_context(mock.patch.object(semgrep_gate, "date", wraps=date))
             mock_date.today.return_value = today
+            stack.enter_context(mock.patch.object(semgrep_gate, "EXCEPTIONS", FIXTURE_EXCEPTIONS))
             stack.enter_context(mock.patch.object(semgrep_gate, "scanned", return_value=list(targets)))
             fake_run = stack.enter_context(mock.patch.object(semgrep_gate, "run", return_value=list(findings)))
             stack.enter_context(mock.patch("sys.stderr", stderr))
@@ -430,15 +439,15 @@ class MainTests(unittest.TestCase):
 
     def test_main_fails_on_an_expired_exception(self):
         """main returns 1 and names the entry when an exception has expired."""
-        status, fake_run, stderr = self.main_with([], AFTER_COMMITTED_EXPIRY)
+        status, fake_run, stderr = self.main_with([], AFTER_EXPIRY)
         self.assertEqual(status, 1)
         fake_run.assert_not_called()
-        self.assertIn(".config/lefthook/scripts/common.py", stderr)
+        self.assertIn(FIXTURE, stderr)
 
     def test_main_drops_excepted_findings_and_reports_non_excepted(self):
         """main drops an excepted finding and still reports and returns 1 for a non-excepted one."""
         excepted_finding = {
-            "path": ".config/lefthook/scripts/common.py",
+            "path": FIXTURE,
             "check_id": AUDIT_RULE,
             "start": {"line": FIRST_LINE},
             "extra": {"message": "dangerous subprocess call"},
@@ -456,39 +465,39 @@ class MainTests(unittest.TestCase):
             targets=["tools/other.py"],
         )
         self.assertEqual(status, 1)
-        self.assertNotIn("common.py", output)
+        self.assertNotIn(FIXTURE, output)
         self.assertIn("tools/other.py:10:", output)
 
     def test_self_test_fails_on_an_expired_exception(self):
         """main with --self-test returns 1 and never calls run when an exception has expired."""
-        status, fake_run, stderr = self.main_with(["--self-test"], AFTER_COMMITTED_EXPIRY)
+        status, fake_run, stderr = self.main_with(["--self-test"], AFTER_EXPIRY)
         self.assertEqual(status, 1)
         fake_run.assert_not_called()
-        self.assertIn(".config/lefthook/scripts/common.py", stderr)
+        self.assertIn(FIXTURE, stderr)
 
     def test_main_drops_excepted_line_and_reports_unexcepted_line(self):
-        """main drops a common.py finding on an excepted line and reports one on a line the exception omits."""
+        """main drops a fixture finding on an excepted line and reports one on a line the exception omits."""
         excepted_finding = {
-            "path": ".config/lefthook/scripts/common.py",
+            "path": FIXTURE,
             "check_id": AUDIT_RULE,
             "start": {"line": FIRST_LINE},
             "extra": {"message": "dangerous subprocess call"},
         }
         active_finding = {
-            "path": ".config/lefthook/scripts/common.py",
+            "path": FIXTURE,
             "check_id": AUDIT_RULE,
             "start": {"line": UNEXCEPTED_LINE},
             "extra": {"message": "dangerous subprocess call"},
         }
         status, _, output = self.main_with(
-            [".config/lefthook/scripts/common.py"],
+            [FIXTURE],
             date(2026, 11, 10),
             findings=[excepted_finding, active_finding],
-            targets=[".config/lefthook/scripts/common.py"],
+            targets=[FIXTURE],
         )
         self.assertEqual(status, 1)
         self.assertNotIn(f":{FIRST_LINE}:", output)
-        self.assertIn(f"{COMMON}:{UNEXCEPTED_LINE}:", output)
+        self.assertIn(f"{FIXTURE}:{UNEXCEPTED_LINE}:", output)
 
     def test_self_test_arguments_include_local_and_audit_rules_without_packs(self):
         """self_test invokes semgrep with local rules and audit rule but without registry packs."""

@@ -54,7 +54,8 @@ and later additionally hide the playlist itself, while 12.0 shows it empty. The 
 expects each behaviour from the release the server reported. The plugin keeps the
 recipe throughout, a second ordinary user never sees playlist or recipe, and lifting
 the limit returns the playlist unchanged. The 12.1 boundary comes from the server
-source at tag `v12.1` and is observed on the pinned 12.0, 12.1 and 12.2 servers.
+source at tag `v12.1` and was observed on the 12.0, 12.1 and 12.2 servers before the
+floor moved to 12.4 (servers 12.0 to 12.3 are no longer supported).
 
 A second user, connected through the Last.fm stand-in, refreshes its generated
 playlist while the same limit blocks every track. The refresh has to read the
@@ -75,8 +76,8 @@ python tests/integration/native_userdata.py \
   --server floor
 ```
 
-`--server` takes `floor` (the oldest supported Jellyfin), `newest` or `12.1`, the
-images pinned in `tools/smoke.py`; without it the newest runs. CI runs all three. The
+`--server` takes `floor` (the oldest supported Jellyfin, 12.4) or `newest`, the
+images pinned in `tools/smoke.py`; without it the newest runs. CI runs both. The
 report records the image and the release the server reported.
 
 The host and generated volumes are removed after success or failure. Diagnostic
@@ -139,16 +140,22 @@ published address with HTTP 403; that defect is what the check guards.
 
 ## Plugin pages with a Last.fm stand-in
 
-`page_check.py` opens the plugin's pages in a headless Chromium against the pinned
-server, with a stand-in for Last.fm, and keeps a screenshot of each page:
+`page_check.py` checks the plugin's Jellyfin surfaces in headless Chromium against
+the pinned server, with a stand-in for Last.fm. The first browser phase captures
+screenshots as it exercises the administrator and listener surfaces.
 
-- the administrator saves the plugin settings and a made-up application on the
-  settings page in the server's own web interface, and the account section must
-  follow the new application;
-- an ordinary user signs in on the dashboard and connects; the browser's request
-  for Last.fm's approval page is answered with an approval for a fixed token;
-- the same user loads charts and recent listens and starts discovery from a
-  library track, which must name one similar track in the library and one beyond it.
+- The administrator saves plugin settings and a fixture application, then checks
+  that the account section reflects the new application.
+- Scheduled Tasks shows the three Last.fm tasks. Libraries shows Last.fm metadata
+  downloaders for Music Artists and Music Albums.
+- An ordinary user signs in to Jellyfin and connects through the stand-in's approval
+  page. The user checks account settings, delivery status, the import preview and
+  disconnect confirmation.
+- The user loads charts and recent listens and starts discovery from a library
+  track. Discovery shows one similar track in the library and one beyond it.
+- The user creates a playlist from loved tracks and sees a link to it in Jellyfin.
+- The artist and album detail pages link to Last.fm. The standalone page
+  leads back to the Last.fm entry in Jellyfin user settings.
 
 After the pages pass, the same user runs three flows through the API, without the
 browser:
@@ -163,6 +170,10 @@ browser:
 - favourite sync: the user marks the seed track as a favourite on the server and
   turns the sync on. The stand-in must record a love call for the seed track. The
   similar track, which Last.fm lists as loved, must become a favourite on the server.
+
+The browser then removes the similar track from Jellyfin favourites, syncs and
+captures the proposal to remove it from Last.fm. The user chooses **Keep unchanged**.
+The proposal must disappear and the stand-in must record zero `track.unlove` calls.
 
 The server runs on a Docker network made for the run and reaches Last.fm only
 through `lastfm_stand_in.py`, a proxy in its own container (a pinned Python image)
@@ -179,15 +190,18 @@ key, session or signature.
 
 ```sh
 npx --no-install playwright install chromium
+mkdir -p .workingdir/evidence
+evidence="$(mktemp -d .workingdir/evidence/page-check.XXXXXXXX)" &&
 python tests/integration/page_check.py \
   --plugin src/JellySin.Plugin.Lastfm/bin/Release/net10.0/JellySin.Plugin.Lastfm.dll \
-  --server newest --evidence .workingdir/evidence/page-check
+  --server newest --evidence "$evidence"
 ```
 
 It needs Docker, Node with the repository's locked packages and `openssl`. The
-evidence directory receives the screenshots, `result.json`, the server log, the
-methods the stand-in answered and its tunnel record; keep it out of the
-repository. CI runs this check on the newest Jellyfin 12.
+evidence directory receives the screenshots, `result.json` for the pages,
+`result-review.json` for the removal review, the server log, and the stand-in's
+calls and tunnel record. Use a new or empty evidence directory for each run
+and keep it out of the repository. CI runs this check on the newest Jellyfin 12.
 
 ## Settings entry and web dialog
 
@@ -206,10 +220,10 @@ a sign-in prompt:
 ```sh
 python tests/integration/settings_entry.py \
   --plugin src/JellySin.Plugin.Lastfm/bin/Release/net10.0/JellySin.Plugin.Lastfm.dll \
-  --server '12.2' --evidence build/settings-entry-12.2
+  --server floor --evidence build/settings-entry-floor
 ```
 
-`--server` accepts `12.2` or `newest`. `--plant moved-layout` simulates a breaking
+`--server` accepts `floor` or `newest`. `--plant moved-layout` simulates a breaking
 Jellyfin web client layout change by installing a MutationObserver in the browser
 that renames anchor classes before the page renders; the run passes only when
 the row check fails and records that refusal in `result.json`.
@@ -318,7 +332,7 @@ before the install, after it and after each restart, and the SHA-256 of the inst
 assembly.
 
 ```sh
-python3 tests/integration/catalog_install.py --version 0.5.0.0 --server 12.2 \
+python3 tests/integration/catalog_install.py --version 0.5.0.0 --server newest \
   --report build/catalog-install-0.5.0.json
 ```
 
