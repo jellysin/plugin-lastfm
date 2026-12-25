@@ -74,8 +74,8 @@ def references(root):
         except ElementTree.ParseError as error:
             raise FloorError(f"{path.name} is not a readable project file") from error
         for element in elements:
-            if element.get("Include", "").startswith(HOST_PREFIX):
-                listed.append((path.relative_to(root).as_posix(), element.get("Include"), element.get("Version")))
+            if element.attrib.get("Include", "").startswith(HOST_PREFIX):
+                listed.append((path.relative_to(root).as_posix(), element.attrib.get("Include"), element.attrib.get("Version")))
     # A check that finds nothing to compare would pass on a renamed package or a moved project.
     if not listed:
         raise FloorError("no Jellyfin reference found in the projects beside the plugin's")

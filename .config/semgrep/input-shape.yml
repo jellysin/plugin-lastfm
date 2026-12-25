@@ -4,8 +4,6 @@
 #
 # The rule is a heuristic first barrier: Semgrep patterns match syntax, not data flow. The unit tests of each module it
 # guards (feeding non-object entries) are the second barrier. Known limits, tracked in issue 338:
-# - missed read: a single-variable loop over a non-XML receiver's `iter` or `findall` with one positional
-#   string literal still gets the XML exemption. An XML iterator variable also keeps the exemption after rebinding.
 # - missed read: a loop variable rebound after its guard (`entry = None`) keeps the guard's exemption.
 # - missed read or false report: the rule does not follow aliases. Reads through an alias can go unreported, and
 #   a guard on an alias does not exempt reads through the original loop variable.
@@ -13,6 +11,9 @@
 #   `if not isinstance(entry, Mapping)` guard or in that nested guard's `else`.
 # - false report: an exit inside a nested statement cannot exempt the later read, even when both arms
 #   of a nested if/else exit or an exit inside a with statement always leaves the branch.
+#
+# XML elements get no exemption, because a method name such as `iter` does not prove that a value is XML. Code that
+# reads XML attributes in a loop uses `element.attrib.get(...)`, which this rule does not match.
 #
 # Positive `isinstance(entry, dict)` guards exempt reads in the same loop's `if` body when the check is the
 # full condition or an operand of its top-level `and` chain. Within an `and` expression, only operands after
@@ -49,41 +50,6 @@ rules:
               - |
                 for (..., $X, ...) in $ITER:
                   ...
-        - not:
-            inside:
-              all:
-                - any:
-                    - |
-                      for $X in $ELEM.$XML_METHOD($XML_TAG):
-                        ...
-                    - |
-                      $ITER = $ELEM.$XML_METHOD($XML_TAG)
-                      ...
-                      for $X in $ITER:
-                        ...
-                    - |
-                      try:
-                        ...
-                        $ITER = $ELEM.$XML_METHOD($XML_TAG)
-                        ...
-                      except ...:
-                        ...
-                      ...
-                      for $X in $ITER:
-                        ...
-              where:
-                - metavariable: $XML_METHOD
-                  regex: ^(findall|iter)$
-                # The nested regex checks source spelling instead of a propagated string value.
-                - metavariable: $XML_TAG
-                  all:
-                    - regex: |-
-                        (?isx) ^ [ru]? (?:
-                            """ (?: \\. | (?! """ | \\ ) . )* """
-                          | ''' (?: \\. | (?! ''' | \\ ) . )* '''
-                          | " (?: \\. | [^"\\\r\n] )* "
-                          | ' (?: \\. | [^'\\\r\n] )* '
-                        ) $
         # Body of a positive guard in the same loop; the condition and the `else` stay checked.
         - not:
             inside:

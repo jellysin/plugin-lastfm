@@ -150,10 +150,10 @@ def production_lines(root):
     if len(packages) > 256:
         raise CoverageError("Too many coverage packages")
     for package in packages:
-        if package.get("name") != PROJECT:
+        if package.attrib.get("name") != PROJECT:
             continue
         for definition in package.findall("./classes/class"):
-            filename = source_name(definition.get("filename"))
+            filename = source_name(definition.attrib.get("filename"))
             direct_lines = definition.find("./lines")
             if direct_lines is None:
                 raise CoverageError("A production class has no source-line inventory")
@@ -164,9 +164,9 @@ def production_lines(root):
                         "Coverage report contains too many line entries"
                     )
                 number = nonnegative_integer(
-                    line.get("number"), "source line number", positive=True
+                    line.attrib.get("number"), "source line number", positive=True
                 )
-                hits = nonnegative_integer(line.get("hits"), "line hit count")
+                hits = nonnegative_integer(line.attrib.get("hits"), "line hit count")
                 key = filename, number
                 # Async state machines and nested classes can repeat source lines.
                 lines[key] = lines.get(key, False) or hits > 0
