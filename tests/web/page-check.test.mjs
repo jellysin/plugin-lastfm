@@ -115,6 +115,7 @@ const plants = [
   ['disconnect confirmation', { '#disconnect-confirmation p': 'Disconnect?' }, /disconnect-confirmation/],
   ['administrator scheduled tasks', { 'h3': ['Reconcile Last.fm favourites', 'Refresh Last.fm playlists (retired)', 'Retry Last.fm scrobble delivery'] }, /h3/],
   ['artist and album links to Last.fm', { [musicLink('artist')]: 'https://www.last.fm/music/Other' }, /artist link/],
+  ['artist and album links to Last.fm', { [musicLink('artist')]: 'https://www.last.fm/music/Artist+2' }, /artist link/],
   ['artist and album links to Last.fm', { [musicLink('album')]: 'https://www.last.fm/music/Artist' }, /album link/],
   ['artist and album links to Last.fm', { [musicLink('album')]: 'https://www.last.fm/music/Artist/Album+2' }, /album link/],
   ['charts', { '#chart-albums p': 'Wrong album · 49 plays' }, /chart-albums/],

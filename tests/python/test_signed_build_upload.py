@@ -1,8 +1,14 @@
 """Recovery trusts a downloaded build because the upload is the last step of the signed build."""
 
+import re
 import unittest
 
-from tests.python.test_recover_release import WORKFLOWS, job_steps, step_value
+from tests.python.test_recover_release import (
+    WORKFLOWS,
+    job_steps,
+    jobs_body,
+    step_value,
+)
 
 UPLOAD = "actions/upload-artifact@"
 UPLOAD_STEP = f"      - uses: {UPLOAD}"
@@ -12,7 +18,8 @@ SIGN_STEP = f"      - name: {SIGN}\n"
 
 def upload_order_violations(text):
     jobs = job_steps(text)
-    if len(jobs) != 1:
+    job_keys = re.findall(r"(?m)^  [^\s#].*$", jobs_body(text)[1])
+    if len(jobs) != 1 or len(job_keys) != 1:
         return ["the signed build is not one job"]
     steps = jobs[0]
     uploads = [
@@ -32,6 +39,8 @@ def upload_order_violations(text):
         violations.append("a step follows the artifact upload")
     if uploads[0] < signs[0]:
         violations.append("the artifact is uploaded before it is signed")
+    if any(step_value(steps[signs[0]], key) for key in ("if", "continue-on-error")):
+        violations.append("the build can upload without a signature")
     return violations
 
 
@@ -71,10 +80,28 @@ class SignedBuildUploadTests(unittest.TestCase):
         )
 
     def test_second_job_is_reported(self):
-        planted = self.text + "  extra:\n    steps:\n      - run: exit 0\n"
-        self.assertEqual(
-            ["the signed build is not one job"], upload_order_violations(planted)
+        plain = "  extra:\n    steps:\n      - run: exit 0\n"
+        reusable = "  extra: # comment\n    uses: ./.github/workflows/other.yml\n"
+        before = self.text.replace(
+            "\njobs:\n", "\njobs:\n" + plain.replace("extra:", "extra: # comment")
         )
+        for planted in (self.text + plain, self.text + reusable, before):
+            with self.subTest(planted=planted[-60:]):
+                self.assertNotEqual(self.text, planted)
+                self.assertEqual(
+                    ["the signed build is not one job"],
+                    upload_order_violations(planted),
+                )
+
+    def test_signing_that_can_be_skipped_is_reported(self):
+        for line in ("if: false", "continue-on-error: true"):
+            with self.subTest(line):
+                planted = self.text.replace(SIGN_STEP, f"{SIGN_STEP}        {line}\n")
+                self.assertNotEqual(self.text, planted)
+                self.assertEqual(
+                    ["the build can upload without a signature"],
+                    upload_order_violations(planted),
+                )
 
 
 if __name__ == "__main__":
