@@ -54,20 +54,17 @@ const api = {
   item: { Id: id.replaceAll('-', ''), Type: 'Playlist', Name: playlistName },
 };
 
-// The page checks pass one pattern, /\S/ (any visible text); the fake models it without running a pattern, and a new
-// pattern fails here until it is modelled too.
-const accepts = (value, { hasText, hasNotText }) => {
-  if (hasText instanceof RegExp) {
-    assert.equal(String(hasText), String(/\S/), 'unmodelled hasText pattern');
-    return value.trim() !== '';
-  }
-  return hasText ? value.includes(hasText) : !value.startsWith(String(hasNotText ?? 'unmatched'));
-};
-
 function fixture(changes, apiChanges) {
   const contents = { ...values, ...changes };
   const { recipe, item, postStatus = 200 } = { ...api, ...apiChanges };
   const read = selector => [contents[selector] ?? ''].flat();
+  // The page checks pass one pattern, /\S/ (any visible text); the fake models it without running a pattern, and a new
+  // pattern fails here until it is modelled too.
+  const accepts = (value, { hasText, hasNotText }) => {
+    if (!(hasText instanceof RegExp)) return hasText ? value.includes(hasText) : !value.startsWith(String(hasNotText ?? 'unmatched'));
+    assert.equal(String(hasText), String(/\S/), 'unmodelled hasText pattern');
+    return value.trim() !== '';
+  };
   // A link can differ per opened address, so the artist and album pages have their own.
   let address = '';
   // A filtered locator keeps only the values its filter accepts, as Playwright keeps only matching elements.
@@ -75,12 +72,10 @@ function fixture(changes, apiChanges) {
     constructor(selector, kept) { this.selector = selector; this.kept = kept; }
     shown() { return read(this.selector).filter(this.kept ?? (() => true)); }
     filter(options) {
-      const kept = this.kept ?? (() => true);
-      return new FakeLocator(this.selector, value => kept(value) && accepts(value, options));
+      return new FakeLocator(this.selector, value => (this.kept?.(value) ?? true) && accepts(value, options));
     }
     or(other) {
-      const either = [this.kept, other.kept].map(kept => kept ?? (() => true));
-      return new FakeLocator(this.selector, value => either.some(kept => kept(value)));
+      return new FakeLocator(this.selector, value => [this, other].some(({ kept }) => kept?.(value) ?? true));
     }
     first() { return new FakeLocator(this.selector); }
     locator(child, options) { return locate(this.selector + ' ' + child, options); }

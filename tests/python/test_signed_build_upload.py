@@ -16,6 +16,10 @@ SIGN = "Sign every artifact with cosign keyless"
 SIGN_STEP = f"      - name: {SIGN}\n"
 
 
+def has_override_key(step):
+    return any(step_value(step, key) for key in ("if", "continue-on-error"))
+
+
 def upload_order_violations(text):
     jobs = job_steps(text)
     job_keys = re.findall(r"(?m)^  [^\s#].*$", jobs_body(text)[1])
@@ -39,8 +43,12 @@ def upload_order_violations(text):
         violations.append("a step follows the artifact upload")
     if uploads[0] < signs[0]:
         violations.append("the artifact is uploaded before it is signed")
-    if any(step_value(steps[signs[0]], key) for key in ("if", "continue-on-error")):
-        violations.append("the build can upload without a signature")
+    for index, message in (
+        (signs[0], "the build can upload without a signature"),
+        (uploads[0], "the upload does not depend on every step before it"),
+    ):
+        if has_override_key(steps[index]):
+            violations.append(message)
     return violations
 
 
@@ -104,6 +112,31 @@ class SignedBuildUploadTests(unittest.TestCase):
                 self.assertNotEqual(self.text, planted)
                 self.assertEqual(
                     ["the build can upload without a signature"],
+                    upload_order_violations(planted),
+                )
+
+    def test_upload_that_can_run_after_a_failure_is_reported(self):
+        upload_uses = next(
+            (
+                entry
+                for entry in self.text.splitlines()
+                if entry.startswith(UPLOAD_STEP)
+            ),
+            UPLOAD_STEP,
+        )
+        for line in (
+            "if: always()",
+            "if: failure()",
+            "if: ${{ !cancelled() }}",
+            "continue-on-error: true",
+        ):
+            with self.subTest(line):
+                planted = self.text.replace(
+                    f"{upload_uses}\n", f"{upload_uses}\n        {line}\n", 1
+                )
+                self.assertNotEqual(self.text, planted)
+                self.assertEqual(
+                    ["the upload does not depend on every step before it"],
                     upload_order_violations(planted),
                 )
 
