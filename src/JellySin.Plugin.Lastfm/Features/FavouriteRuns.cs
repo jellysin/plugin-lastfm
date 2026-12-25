@@ -25,7 +25,10 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
         lock (gate) return runs.ContainsKey(userId);
     }
 
-    /// <summary>Reads the stored review and whether a run was active at any point of the read.</summary>
+    /// <summary>
+    /// Reads the stored review and whether a run was seen active before or after the read.
+    /// A run that starts and ends inside one read is not seen.
+    /// </summary>
     public async Task<FavouriteReview> GetReviewAsync(Guid userId, CancellationToken request)
     {
         // Both sides of the read: a run that ends during it may have written after it, a run that starts during it is about to write.

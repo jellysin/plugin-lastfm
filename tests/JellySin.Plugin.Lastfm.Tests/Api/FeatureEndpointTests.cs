@@ -12,6 +12,7 @@ using MediaBrowser.Controller.Session;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 
 namespace JellySin.Plugin.Lastfm.Tests.Api;
@@ -68,7 +69,8 @@ public sealed class FeatureEndpointTests
         await fixture.InitializeAsync();
         var local = fixture.AddLocal("Loved on Last.fm");
         fixture.Loved.Add(local.Track);
-        // The request wait is real time: the test holds a run past it while the run itself keeps going.
+        // On the system clock a run that the test holds outlives the request. On a clock that stands still the wait never expires,
+        // so a request returns only after its run has ended, however slow the machine is.
         using var runs = new FavouriteRuns(fixture.Favourites, TimeProvider.System, NullLogger<FavouriteRuns>.Instance)
         {
             RequestWait = TimeSpan.FromMilliseconds(50),
@@ -99,7 +101,7 @@ public sealed class FeatureEndpointTests
         await fixture.InitializeAsync();
         var local = fixture.AddLocal("Loved on Last.fm");
         fixture.Loved.Add(local.Track);
-        var (store, runs, controller) = Hooked(fixture);
+        var (store, runs, controller) = Hooked(fixture, TimeProvider.System);
         using var ownedRuns = runs;
         var matching = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
@@ -120,10 +122,11 @@ public sealed class FeatureEndpointTests
     {
         using var fixture = new FeatureFixture();
         await fixture.InitializeAsync();
-        var (store, runs, controller) = Hooked(fixture);
+        var (store, runs, controller) = Hooked(fixture, new FakeTimeProvider());
         using var ownedRuns = runs;
         var ct = TestContext.Current.CancellationToken;
         await controller.Enable(new ToggleRequest(true), ct);
+        Assert.False(runs.IsRunning(fixture.Core.UserId), "The run started by Enable was still active after the request.");
         fixture.Loved.Add(fixture.AddLocal("Loved on Last.fm").Track);
         using var release = new ManualResetEventSlim();
         fixture.Library.OnMatch = release.Wait;
@@ -143,12 +146,15 @@ public sealed class FeatureEndpointTests
         using var fixture = new FeatureFixture();
         await fixture.InitializeAsync();
         var local = fixture.AddLocal("Favourite track", true);
-        var (store, runs, controller) = Hooked(fixture);
+        var (store, runs, controller) = Hooked(fixture, new FakeTimeProvider());
         using var ownedRuns = runs;
         var ct = TestContext.Current.CancellationToken;
         await controller.Enable(new ToggleRequest(true), ct);
+        Assert.False(runs.IsRunning(fixture.Core.UserId), "The run started by Enable was still active after the request.");
         fixture.Library.Items[local.Id] = local with { Favourite = false };
-        var removal = Assert.Single((await controller.Sync(ct)).Pending);
+        var synced = await controller.Sync(ct);
+        Assert.False(runs.IsRunning(fixture.Core.UserId), "The run started by Sync was still active after the request.");
+        var removal = Assert.Single(synced.Pending);
 
         // The caller goes away and storage fails right after the decision is stored.
         using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -171,12 +177,15 @@ public sealed class FeatureEndpointTests
         using var fixture = new FeatureFixture();
         await fixture.InitializeAsync();
         var local = fixture.AddLocal("Favourite track", true);
-        var (store, runs, controller) = Hooked(fixture);
+        var (store, runs, controller) = Hooked(fixture, new FakeTimeProvider());
         using var ownedRuns = runs;
         var ct = TestContext.Current.CancellationToken;
         await controller.Enable(new ToggleRequest(true), ct);
+        Assert.False(runs.IsRunning(fixture.Core.UserId), "The run started by Enable was still active after the request.");
         fixture.Library.Items[local.Id] = local with { Favourite = false };
-        var removal = Assert.Single((await controller.Sync(ct)).Pending);
+        var synced = await controller.Sync(ct);
+        Assert.False(runs.IsRunning(fixture.Core.UserId), "The run started by Sync was still active after the request.");
+        var removal = Assert.Single(synced.Pending);
         fixture.Loved.Add(fixture.AddLocal("Loved on Last.fm").Track);
         using var release = new ManualResetEventSlim();
 
@@ -331,13 +340,15 @@ public sealed class FeatureEndpointTests
         manager.VerifyNoOtherCalls();
     }
 
-    private static (HookedFavourites Store, FavouriteRuns Runs, FavouritesController Controller) Hooked(FeatureFixture fixture)
+    private static (HookedFavourites Store, FavouriteRuns Runs, FavouritesController Controller) Hooked(
+        FeatureFixture fixture,
+        TimeProvider requestClock)
     {
         var store = new HookedFavourites(fixture.Core.Store);
         var service = new FavouritesService(fixture.Api, fixture.Library, fixture.Library, store, fixture.Locks, fixture.Core.Clock,
             fixture.Core.Accounts, fixture.FavouriteLog, fixture.Reuse);
-        // The request wait is real time: a test can hold a run past it while the run itself keeps going.
-        var runs = new FavouriteRuns(service, TimeProvider.System, NullLogger<FavouriteRuns>.Instance)
+        // The request wait is real time: a short wait lets a held run outlive the request, and a long wait lets a run finish before the request returns.
+        var runs = new FavouriteRuns(service, requestClock, NullLogger<FavouriteRuns>.Instance)
         {
             RequestWait = TimeSpan.FromMilliseconds(50),
         };
