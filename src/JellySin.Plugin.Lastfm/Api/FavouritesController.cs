@@ -8,20 +8,36 @@ namespace JellySin.Plugin.Lastfm.Api;
 public sealed class FavouritesController(FavouritesService favourites, FavouriteRuns runs) : PrivateController
 {
     [HttpGet]
-    public async Task<FavouriteReviewView> Get(CancellationToken cancellationToken, [FromQuery, Range(1, 100)] int page = 1) =>
-        FavouriteReviewView.From(await favourites.GetReviewAsync(CallerId, cancellationToken).ConfigureAwait(false), page, runs.IsRunning(CallerId));
+    public Task<FavouriteReviewView> Get(CancellationToken cancellationToken, [FromQuery, Range(1, 100)] int page = 1) =>
+        ViewAsync(page, cancellationToken);
 
     [HttpPut]
-    public async Task<FavouriteReviewView> Enable(ToggleRequest request, CancellationToken cancellationToken) =>
-        FavouriteReviewView.From(await runs.SetEnabledAsync(CallerId, request.Enabled, cancellationToken).ConfigureAwait(false), 1, runs.IsRunning(CallerId));
+    public async Task<FavouriteReviewView> Enable(ToggleRequest request, CancellationToken cancellationToken)
+    {
+        await runs.SetEnabledAsync(CallerId, request.Enabled, cancellationToken).ConfigureAwait(false);
+        return await ViewAsync(1, cancellationToken).ConfigureAwait(false);
+    }
 
     [HttpPost("Sync")]
-    public async Task<FavouriteReviewView> Sync(CancellationToken cancellationToken) =>
-        FavouriteReviewView.From(await runs.SyncAsync(CallerId, cancellationToken).ConfigureAwait(false), 1, runs.IsRunning(CallerId));
+    public async Task<FavouriteReviewView> Sync(CancellationToken cancellationToken)
+    {
+        await runs.SyncAsync(CallerId, cancellationToken).ConfigureAwait(false);
+        return await ViewAsync(1, cancellationToken).ConfigureAwait(false);
+    }
 
     [HttpPost("Review")]
-    public async Task<FavouriteReviewView> Review(RemovalDecision request, CancellationToken cancellationToken) =>
-        FavouriteReviewView.From(await favourites.ReviewRemovalAsync(CallerId, request.ReviewId, request.Apply, cancellationToken).ConfigureAwait(false), 1, runs.IsRunning(CallerId));
+    public async Task<FavouriteReviewView> Review(RemovalDecision request, CancellationToken cancellationToken)
+    {
+        await favourites.ReviewRemovalAsync(CallerId, request.ReviewId, request.Apply, cancellationToken).ConfigureAwait(false);
+        return await ViewAsync(1, cancellationToken).ConfigureAwait(false);
+    }
+
+    // The flag is read before the review: a run that ends in between is still reported as running, so the page asks again.
+    private async Task<FavouriteReviewView> ViewAsync(int page, CancellationToken cancellationToken)
+    {
+        var running = runs.IsRunning(CallerId);
+        return FavouriteReviewView.From(await favourites.GetReviewAsync(CallerId, cancellationToken).ConfigureAwait(false), page, running);
+    }
 }
 
 public sealed record RemovalDecision(Guid ReviewId, bool Apply);

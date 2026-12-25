@@ -3,6 +3,7 @@ using JellySin.Plugin.Lastfm.Api;
 using JellySin.Plugin.Lastfm.Configuration;
 using JellySin.Plugin.Lastfm.Features;
 using JellySin.Plugin.Lastfm.Playback;
+using JellySin.Plugin.Lastfm.Storage;
 using JellySin.Plugin.Lastfm.Tests.Features;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Controller.Library;
@@ -87,6 +88,38 @@ public sealed class FeatureEndpointTests
         var ended = await controller.Get(ct);
         Assert.False(ended.Running);
         Assert.NotNull(ended.LastSync);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AReviewReadBeforeARunEndsIsNeverReportedAsFinished(bool sync)
+    {
+        using var fixture = new FeatureFixture();
+        await fixture.InitializeAsync();
+        var local = fixture.AddLocal("Loved on Last.fm");
+        fixture.Loved.Add(local.Track);
+        var store = new RunEndsDuringRead(fixture.Core.Store);
+        var service = new FavouritesService(fixture.Api, fixture.Library, fixture.Library, store, fixture.Locks, fixture.Core.Clock,
+            fixture.Core.Accounts, fixture.FavouriteLog, fixture.Reuse);
+        // The request wait is real time: the test holds a run past it while the run itself keeps going.
+        using var runs = new FavouriteRuns(service, TimeProvider.System, NullLogger<FavouriteRuns>.Instance)
+        {
+            RequestWait = TimeSpan.FromMilliseconds(50),
+        };
+        var matching = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        fixture.Library.OnMatch = ct => { matching.TrySetResult(); release.Wait(ct); };
+        var controller = Attach(new FavouritesController(service, runs), fixture.Core.UserId);
+        var ct = TestContext.Current.CancellationToken;
+        await controller.Enable(new ToggleRequest(true), ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await matching.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        store.EndRun = () => runs.ReleaseToEndAsync(fixture.Core.UserId, release, ct);
+        var view = await (sync ? controller.Sync(ct) : controller.Get(ct)).WaitAsync(TimeSpan.FromSeconds(20), ct);
+
+        Assert.Null(store.EndRun);
+        Assert.True(view.Running || view.LastSync is not null, "An unfinished review was reported as finished.");
     }
 
     [Fact]
@@ -210,5 +243,32 @@ public sealed class FeatureEndpointTests
         controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
         controller.HttpContext.Items[typeof(CallerFilter)] = CallerSecurityTests.Identity(userId);
         return controller;
+    }
+
+    /// <summary>Ends the held run after the stored favourites were read and before the reader gets them.</summary>
+    private sealed class RunEndsDuringRead(IStateStore inner) : IStateStore
+    {
+        public Func<Task>? EndRun { get; set; }
+
+        public async Task<T?> ReadAsync<T>(Guid userId, string key, CancellationToken cancellationToken)
+        {
+            var value = await inner.ReadAsync<T>(userId, key, cancellationToken).ConfigureAwait(false);
+            if (key != "feature-favourites" || EndRun is not { } endRun) return value;
+            EndRun = null;
+            await endRun().ConfigureAwait(false);
+            return value;
+        }
+
+        public Task WriteAsync<T>(Guid userId, string key, T value, CancellationToken cancellationToken) =>
+            inner.WriteAsync(userId, key, value, cancellationToken);
+
+        public Task<T> UpdateAsync<T>(Guid userId, string key, Func<T?, T> update, CancellationToken cancellationToken) =>
+            inner.UpdateAsync(userId, key, update, cancellationToken);
+
+        public Task DeleteAsync(Guid userId, string key, CancellationToken cancellationToken) => inner.DeleteAsync(userId, key, cancellationToken);
+
+        public Task DeleteUserAsync(Guid userId, CancellationToken cancellationToken) => inner.DeleteUserAsync(userId, cancellationToken);
+
+        public Task<IReadOnlyList<Guid>> GetUsersAsync(CancellationToken cancellationToken) => inner.GetUsersAsync(cancellationToken);
     }
 }
