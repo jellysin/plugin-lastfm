@@ -80,10 +80,13 @@ class PlaylistNameFlowTests(unittest.TestCase):
             run(FakeListener(regenerate_new=True))
 
     def test_an_answer_without_the_playlist_fails(self):
-        listener = FakeListener()
-        listener.generate = lambda body: {"id": body["Id"], "name": body["Name"], "playlistid": None}
-        with self.assertRaisesRegex(SmokeFailure, "did not answer the playlist 'Stress playlist 1'"):
-            run(listener)
+        complete = {"id": "1" * 32, "playlistid": "2" * 32}
+        for missing in complete:
+            with self.subTest(missing=missing):
+                listener = FakeListener()
+                listener.generate = lambda body, gap=missing: {**complete, "name": body["Name"], gap: None}
+                with self.assertRaisesRegex(SmokeFailure, "did not answer the playlist 'Stress playlist 1'"):
+                    run(listener)
 
 
 if __name__ == "__main__":

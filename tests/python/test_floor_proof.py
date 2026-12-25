@@ -121,6 +121,30 @@ class FloorProofTests(unittest.TestCase):
             with self.subTest(label), self.assertRaises(ProofError):
                 referenced({"runtime-dependencies-path": {"runtimeDependencies": entries}})
 
+    def test_refuses_a_non_object_entry_in_runtime_dependencies_or_restored_graphs(self):
+        for entries in (["not-an-object"], [{"id": REFERENCE, "version": "12.0.0"}, "not-an-object"]):
+            with self.subTest(entries=entries), self.assertRaisesRegex(ProofError, "every runtime dependency entry must be an object"):
+                referenced({"runtime-dependencies-path": {"runtimeDependencies": entries}})
+        malformed = documents()
+        malformed["runtime-dependencies-path"]["runtimeDependencies"].append("not-an-object")
+        with self.assertRaisesRegex(ProofError, "every runtime dependency entry must be an object"):
+            moved(malformed, "12.1.0")
+        bad_graph = documents()
+        bad_graph["nuget-assets-path"]["libraries"] = ["not-an-object"]
+        with self.assertRaisesRegex(ProofError, "every restored dependency graph must be an object"):
+            moved(bad_graph, "12.1.0")
+
+    def test_refuses_a_missing_or_non_string_dependency_id_alongside_the_reference(self):
+        for invalid in ({"version": "1.0.0"}, {"id": 42, "version": "1.0.0"}):
+            malformed = documents()
+            malformed["runtime-dependencies-path"]["runtimeDependencies"].append(invalid)
+            with self.subTest(entry=invalid, operation="referenced"):
+                with self.assertRaisesRegex(ProofError, "runtime dependency entry must have a string id"):
+                    referenced(malformed)
+            with self.subTest(entry=invalid, operation="moved"):
+                with self.assertRaisesRegex(ProofError, "runtime dependency entry must have a string id"):
+                    moved(malformed, "12.1.0")
+
 
 if __name__ == "__main__":
     unittest.main()

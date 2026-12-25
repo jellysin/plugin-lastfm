@@ -120,6 +120,8 @@ def wait_for_music_item(admin: Client, path: str, name: str) -> str:
             break
         items = admin.request(path, timeout=remaining)["items"]
         for item in items:
+            if not isinstance(item, dict):
+                raise SmokeFailure(f"Jellyfin listed an entry that is not an object while {name!r} was awaited.")
             if item["name"] == name:
                 return item["id"]
         time.sleep(0.5)

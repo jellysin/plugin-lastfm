@@ -4,7 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "integration"))
@@ -61,3 +61,18 @@ class EvidenceTests(unittest.TestCase):
                         fail_at_startup(folder)
                     self.assertTrue(folder.is_dir())
                     self.assertEqual([], list(folder.iterdir()))
+
+
+class MusicItemTests(unittest.TestCase):
+    def test_returns_the_id_of_the_awaited_item(self):
+        admin = Mock()
+        admin.request.return_value = {"items": [{"name": "Other", "id": "1"}, {"name": "Artist", "id": "2"}]}
+        self.assertEqual("2", page_check.wait_for_music_item(admin, "/Artists", "Artist"))
+
+    def test_an_entry_that_is_not_an_object_fails_with_the_awaited_name(self):
+        for entry in ("text", 7, None, ["name"]):
+            with self.subTest(entry=entry):
+                admin = Mock()
+                admin.request.return_value = {"items": [entry]}
+                with self.assertRaisesRegex(page_check.SmokeFailure, "not an object while 'Artist' was awaited"):
+                    page_check.wait_for_music_item(admin, "/Artists", "Artist")

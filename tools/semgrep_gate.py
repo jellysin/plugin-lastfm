@@ -16,6 +16,7 @@ import shutil
 import subprocess  # nosec B404
 import sys
 import tempfile
+from textwrap import indent
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +53,167 @@ FIXTURE_ORDER_REGEX = (
     r"^\s*(?:(?:\+\+|--)\s*state\b|state(?:\.[A-Za-z_$][\w$]*|\[[^\]]+\])+\s*(?:[-+*/%&|^]?=(?!=)|\+\+|--|"
     r"\.(?:push|pop|shift|unshift|splice|set|delete|clear|add)\()|Object\.assign\(\s*state\b)"
 )
+
+# Each invalid branch is followed by a mapping read in both single-variable and tuple loops.
+EXIT_BRANCHES = (
+    ("if strict:\n    continue", True),
+    ("if strict:\n    continue\nelse:\n    break", True),
+    ("for item in other:\n    continue", True),
+    ("while strict:\n    break", True),
+    ("try:\n    raise ValueError(entry)\nexcept ValueError:\n    pass", True),
+    ("with context:\n    raise ValueError(entry)", True),
+    ("match entry:\n    case _:\n        continue", True),
+    ("def inner():\n    return None", True),
+    ("async def inner():\n    return", True),
+    ("class Inner:\n    raise ValueError(entry)", True),
+    ("log(entry)\ncontinue", False),
+    ("if strict:\n    log(entry)\nbreak", False),
+    ("log(entry)\nraise ValueError(entry)", False),
+    ("log(entry)\nraise", False),
+    ("log(entry)\nreturn None", False),
+    ("log(entry)\nreturn", False),
+)
+
+
+def exit_guard_cases() -> list[str]:
+    """Plant reads after negated guards with direct and nested exits."""
+    lines = []
+    for kind, loop in LOOPS:
+        for number, (branch, marked) in enumerate(EXIT_BRANCHES):
+            lines.extend([
+                f"def exit_{kind}_{number}(rows, other, strict, context, log):",
+                f"    for {loop}:",
+                "        if not isinstance(entry, dict):",
+                indent(branch, "            "),
+                '        entry["name"]' + (f"  # {MARK}" if marked else ""),
+            ])
+    return lines
+
+
+# Loop bodies whose reads the rule must report, each planted with a single and a tuple loop variable. Reads carry MARK
+# through the {mark} field. The accepted form is planted by exit_guard_cases().
+UNCHECKED_BODIES = (
+    'entry.get("name"){mark}\nentry["name"]{mark}',
+    # The check is not the first statement.
+    'entry["name"]{mark}\nif not isinstance(entry, dict):\n    continue\nentry["name"]{mark}',
+    'log(entry)\nif not isinstance(entry, dict):\n    continue\nentry["name"]{mark}',
+    # The check sits inside another statement, so it does not always run or does not leave this loop.
+    'if strict:\n    if not isinstance(entry, dict):\n        continue\nentry["name"]{mark}',
+    'if strict:\n    pass\nelse:\n    if not isinstance(entry, dict):\n        continue\nentry["name"]{mark}',
+    'for item in other:\n    if not isinstance(entry, dict):\n        break\nentry["name"]{mark}',
+    'for item in other:\n    if not isinstance(entry, dict):\n        continue\nentry["name"]{mark}',
+    'while strict:\n    if not isinstance(entry, dict):\n        return\n    break\nentry["name"]{mark}',
+    'with context:\n    if not isinstance(entry, dict):\n        raise ValueError(entry)\nentry["name"]{mark}',
+    "try:\n    if not isinstance(entry, dict):\n        raise ValueError(entry)\nexcept ValueError:\n    pass\n"
+    'entry["name"]{mark}',
+    'def inner():\n    if not isinstance(entry, dict):\n        return\nentry["name"]{mark}',
+    # The check accepts more than mappings, or tests something else.
+    'if not isinstance(entry, (dict, list)):\n    continue\nentry["name"]{mark}',
+    'if not isinstance(entry, dict | str):\n    continue\nentry["name"]{mark}',
+    'if not isinstance(entry, list):\n    continue\nentry["name"]{mark}',
+    'if not isinstance(other, dict):\n    continue\nentry["name"]{mark}',
+    'if isinstance(entry, dict):\n    continue\nentry["name"]{mark}',
+    'if not isinstance(entry, dict) and strict:\n    continue\nentry["name"]{mark}',
+    # Reads in the branch that handles a non-mapping.
+    'if not isinstance(entry, dict):\n    entry["name"]{mark}\n    continue\nentry["name"]',
+    'if not isinstance(entry, dict):\n    if strict:\n        entry["name"]{mark}\n    continue\nentry["name"]',
+    # Safe code in another form is reported on purpose: one accepted form keeps the rule checkable.
+    'if isinstance(entry, dict):\n    entry["name"]{mark}',
+    'if not isinstance(entry, dict):\n    pass\nelse:\n    entry["name"]{mark}',
+    'isinstance(entry, dict) and entry.get("name"){mark}',
+)
+CHECK = "if not isinstance(entry, dict):\n    continue\n"
+# Loop bodies that bind the variable again after the check: the old check no longer counts, a new one does.
+REBOUND_BODIES = (
+    'entry = None\nentry["name"]{mark}',
+    'entry["name"]\nentry = rows[0]\nentry["name"]{mark}',
+    'entry = entry["child"]\nentry["name"]{mark}',
+    'entry = other\nif strict:\n    entry.get("name"){mark}',
+    'if strict:\n    entry = other\n    entry["name"]{mark}',
+    # The new check tests something else, does not always run or exit, or comes before another assignment.
+    'entry = other\nif not isinstance(entry, list):\n    continue\nentry["name"]{mark}',
+    'entry = other\nif strict:\n    if not isinstance(entry, dict):\n        continue\nentry["name"]{mark}',
+    'entry = other\nif not isinstance(entry, dict):\n    if strict:\n        continue\nentry["name"]{mark}',
+    'entry = other\nif not isinstance(entry, dict):\n    for row in rows:\n        continue\nentry["name"]{mark}',
+    f'entry = other\n{CHECK}entry["name"]\nentry = None\nentry["name"]{{mark}}',
+    f'entry = other\n{CHECK}entry["name"]\nentry = other\nentry["name"]{{mark}}',
+    # Accepted: a new check with each exit and type, and assignments that do not bind the loop variable.
+    f'entry = other\nlog(entry)\n{CHECK}entry["name"]',
+    f'entry = other\n{CHECK}entry["name"]\nif strict:\n    entry.get("name")',
+    'entry = other\nif not isinstance(entry, dict):\n    break\nentry["name"]',
+    'entry = other\nif not isinstance(entry, dict):\n    raise ValueError(entry)\nentry["name"]',
+    'entry = other\nif not isinstance(entry, dict):\n    raise\nentry["name"]',
+    'entry = other\nif not isinstance(entry, dict):\n    log(entry)\n    return None\nentry["name"]',
+    'entry = other\nif not isinstance(entry, Mapping):\n    continue\nentry["name"]',
+    'entry = other\nif not isinstance(entry, typing.Mapping):\n    continue\nentry["name"]',
+    'first = other\nentry["name"]',
+    'entry["name"] = other\nentry["name"]',
+)
+# Unsafe reads that the rule misses, one or more per known limit in the header of the rule file. When the rule starts to
+# report one, move it to the reported cases and check the header and issue 338.
+MISSED_BODIES = (
+    'if strict:\n    entry = other\nentry["name"]',
+    'entry: dict = other\nentry["name"]',
+    'entry, first = other\nentry["name"]',
+    'first = entry = other\nentry["name"]',
+    'if (entry := other):\n    log(entry)\nentry["name"]',
+    'with other as entry:\n    log(entry)\nentry["name"]',
+    'try:\n    log(entry)\nexcept ValueError as entry:\n    entry["name"]',
+    'match other:\n    case entry:\n        log(entry)\nentry["name"]',
+    'for entry in other:\n    log(entry)\nentry["name"]',
+    'while strict:\n    entry["name"]\n    entry = other',
+    'log([row["name"] for row in other])',
+    'log(row.get("name") for row in other)',
+    'log({row["name"] for row in other})',
+    'log({row["name"]: row for row in other})',
+)
+MISSED_LOOPS = (
+    'for entry in rows:\n    first = entry\n    first["name"]',
+    'for entry in rows:\n    log(entry)\nelse:\n    entry["name"]',
+    'for entry in rows:\n    log(entry)\nentry["name"]',
+    'for [index, entry] in rows:\n    entry["name"]',
+    'for index, (first, entry) in rows:\n    entry["name"]',
+)
+ACCEPTED_TYPES = ("dict", "Mapping", "typing.Mapping", "collections.abc.Mapping")
+LOOPS = (("single", "entry in rows"), ("pair", "index, entry in enumerate(rows)"), ("first", "entry, index in rows"))
+
+
+def entry_shape_cases() -> list[str]:
+    """Plant loops with and without the accepted check, loops with the known limits of the rule, and XML readers."""
+    lines = []
+    for kind, loop in LOOPS:
+        for number, body in enumerate((*UNCHECKED_BODIES, *(CHECK + body for body in REBOUND_BODIES + MISSED_BODIES))):
+            lines.extend([
+                f"def body_{kind}_{number}(rows, other, strict, context, log):",
+                f"    for {loop}:",
+                indent(body.replace("{mark}", f"  # {MARK}"), "        "),
+            ])
+        for number, accepted in enumerate(ACCEPTED_TYPES):
+            lines.extend([
+                f"def checked_{kind}_{number}(rows, strict):",
+                f"    for {loop}:",
+                f"        if not isinstance(entry, {accepted}):",
+                "            continue",
+                '        entry["name"]',
+                "        if strict:",
+                '            entry.get("name")',
+            ])
+    for number, loop in enumerate(MISSED_LOOPS):
+        lines.extend([f"def missed_{number}(rows, log):", indent(loop, "    ")])
+    lines.extend([
+        'for entry in DOCUMENT.iter("PackageReference"):',
+        f'    entry.get("Include")  # {MARK}',
+        '    entry.attrib.get("Include")',
+        '    entry.attrib["Include"]',
+        "def outer_check(rows, entry):",
+        "    if not isinstance(entry, dict):",
+        "        return",
+        "    for entry in rows:",
+        f'        entry["name"]  # {MARK}',
+    ])
+    return lines
+
+
 PLANTED = {
     "planted.mjs": "\n".join([
         f"const stateWrite = /{FIXTURE_ORDER_REGEX}/; // {MARK}",
@@ -70,6 +232,8 @@ PLANTED = {
         'subprocess.run(["git", "status"], check=False, timeout=5)',
         "",
     ]),
+    "exits/planted.py": "\n".join([*exit_guard_cases(), ""]),
+    "shapes/planted.py": "\n".join([*entry_shape_cases(), ""]),
     "planted.cs": "\n".join([
         "using System.Text.RegularExpressions;",
         "public static class Planted",
@@ -266,12 +430,13 @@ def self_test(command: list[str]) -> list[str]:
         files = {}
         for name, text in PLANTED.items():
             path = Path(directory) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
             files[str(path)] = text
         findings = run(command, list(files), AUDIT_RULES)
         for path, text in files.items():
             reported = {finding["start"]["line"] for finding in findings if finding["path"] == path}
-            name = Path(path).name
+            name = Path(path).relative_to(directory).as_posix()
             problems += [f"{name}:{line}: planted case not reported" for line in sorted(expected_lines(text) - reported)]
             problems += [f"{name}:{line}: reported but not planted" for line in sorted(reported - expected_lines(text))]
     return problems

@@ -26,8 +26,9 @@ def generate(listener: Client, recipe: str, name: str) -> dict[str, Any]:
     body = {"Id": recipe, "Name": name, "Source": LOVED_TRACKS, "Period": "1month", "Limit": 50,
             "DailyRefresh": False, "RetentionDays": 0}
     answer = listener.request(PREFIX + "/Me/Playlists", "POST", body)
-    require(isinstance(answer, dict) and answer.get("name") == name and isinstance(answer.get("playlistid"), str),
-            f"The plugin did not answer the playlist {name!r} with its Jellyfin playlist.")
+    require(isinstance(answer, dict) and answer.get("name") == name
+            and all(isinstance(answer.get(key), str) for key in ("id", "playlistid")),
+            f"The plugin did not answer the playlist {name!r} with its recipe and Jellyfin playlist.")
     return answer
 
 
@@ -43,11 +44,13 @@ def wrong_names(listener: Client, user: str, expected: dict[str, str]) -> list[s
 
 def playlist_name_flow(listener: Client, user: str, sleep: Callable[[float], None] = time.sleep) -> str:
     """Create and rename PLAYLISTS playlists back to back, then require every Jellyfin name to match for POLLS reads."""
-    created = [generate(listener, NEW_RECIPE, f"Stress playlist {index}") for index in range(1, PLAYLISTS + 1)]
+    names = [f"Stress playlist {index}" for index in range(1, PLAYLISTS + 1)]
+    answers = [generate(listener, NEW_RECIPE, name) for name in names]
+    created = [(name, answer["id"], answer["playlistid"]) for name, answer in zip(names, answers, strict=True)]
     expected = {}
-    for index, recipe in enumerate(created, 1):
-        renamed = generate(listener, recipe["id"], f"Stress playlist {index} renamed")
-        require(renamed["playlistid"] == recipe["playlistid"], f"Regenerating {recipe['name']!r} made a new playlist.")
+    for name, recipe, playlist in created:
+        renamed = generate(listener, recipe, f"{name} renamed")
+        require(renamed["playlistid"] == playlist, f"Regenerating {name!r} made a new playlist.")
         expected[renamed["playlistid"]] = renamed["name"]
     for poll in range(1, POLLS + 1):
         wrong = wrong_names(listener, user, expected)

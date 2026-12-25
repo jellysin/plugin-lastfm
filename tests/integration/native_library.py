@@ -66,7 +66,14 @@ def differences(expected: list[tuple[str, str | None]], outcomes: list[dict]) ->
     """Return every query, given as (label, item or None), that the library answered differently."""
     wrong = []
     for (label, item), outcome in zip(expected, outcomes, strict=True):
-        found = plain(outcome.get("itemid"))
+        if not isinstance(outcome, dict):
+            wrong.append(f"{label} (invalid entry)")
+            continue
+        raw_id = outcome.get("itemid")
+        if raw_id is not None and not isinstance(raw_id, str):
+            wrong.append(f"{label} (invalid itemid)")
+            continue
+        found = plain(raw_id)
         status = outcome.get("status", "matched" if found else "missing")
         if found != plain(item) or status != ("matched" if item else "missing"):
             wrong.append(f"{label} ({status})")

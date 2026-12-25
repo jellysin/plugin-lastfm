@@ -70,11 +70,22 @@ def declared_tables(reuse_toml):
         data = tomllib.loads(reuse_toml.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise CoverageError(f"cannot read {reuse_toml}: {error}") from error
+    annotations = data.get("annotations", [])
+    if not isinstance(annotations, list):
+        raise CoverageError(f"{reuse_toml}: annotations must be a list of tables")
     declared = []
-    for table in data.get("annotations", []):
+    for table in annotations:
+        if not isinstance(table, dict):
+            raise CoverageError(f"{reuse_toml}: annotation entry must be a table")
         paths = table.get("path", [])
+        if isinstance(paths, str):
+            globs = [paths]
+        elif isinstance(paths, list) and all(isinstance(glob, str) for glob in paths):
+            globs = paths
+        else:
+            raise CoverageError(f"{reuse_toml}: annotation path must be a string or list of strings")
         licence = str(table.get("SPDX-License-Identifier", ""))
-        declared += [(glob, licence) for glob in ([paths] if isinstance(paths, str) else paths)]
+        declared += [(glob, licence) for glob in globs]
     return [(glob, licence) for glob, licence in declared if glob != "**"]
 
 
