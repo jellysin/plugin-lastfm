@@ -2,30 +2,30 @@
 # scanners job. It reports loops that read parsed entries as mappings without checking their shape first (issue 331).
 # Planted cases in tools/semgrep_gate.py are checked by `python3 tools/semgrep_gate.py --self-test`.
 #
-# The rule is a heuristic first barrier: Semgrep patterns match syntax, not data flow. The unit tests of each module it
-# guards (feeding non-object entries) are the second barrier. Known limits, tracked in issue 338:
-# - missed read: a loop variable rebound after its guard (`entry = None`) keeps the guard's exemption.
-# - missed read or false report: the rule does not follow aliases. Reads through an alias can go unreported, and
-#   a guard on an alias does not exempt reads through the original loop variable.
-# - false report: inside `if not isinstance(entry, dict)`, the rule flags safe reads after an exiting
-#   `if not isinstance(entry, Mapping)` guard or in that nested guard's `else`.
-# - false report: an exit inside a nested statement cannot exempt the later read, even when both arms
-#   of a nested if/else exit or an exit inside a with statement always leaves the branch.
+# One form is accepted. The check is the first statement of the loop, and its last statement leaves the loop body:
 #
+#     for entry in entries:
+#         if not isinstance(entry, dict):
+#             continue  # or break, raise or return
+#         entry["name"]
+#
+# `Mapping` and `<module>.Mapping` are accepted in place of `dict`. Every other read of a loop variable with `.get(...)`
+# or a string subscript is reported, also when another kind of check makes it safe: move the check to the top.
 # XML elements get no exemption, because a method name such as `iter` does not prove that a value is XML. Code that
 # reads XML attributes in a loop uses `element.attrib.get(...)`, which this rule does not match.
 #
-# Positive `isinstance(entry, dict)` guards exempt reads in the same loop's `if` body when the check is the
-# full condition or an operand of its top-level `and` chain. Within an `and` expression, only operands after
-# the check are exempt. Negated guards exempt reads in their `else` or after an invalid branch containing
-# a direct `continue`, `break`, `raise` (including a bare re-raise) or `return`. The accepted types are
-# `dict`, `Mapping` and `<module>.Mapping` as single types.
+# The rule matches syntax, not data flow. The unit tests of each module it guards (feeding non-object entries) are the
+# second barrier. Known missed reads, tracked in issue 338:
+# - reads in a comprehension or generator expression;
+# - a loop variable inside a nested tuple target, such as `b` in `for a, (b, c) in rows`;
+# - a loop variable bound again after the check, also by an inner loop with the same variable name;
+# - reads through another name for the entry.
 rules:
   - id: python-unchecked-entry-shape
     message: >-
-      Loop variable `$X` is read as a mapping without checking `isinstance($X, dict)` (or `Mapping`) first, so a
-      non-object entry raises `AttributeError` or `TypeError` instead of a validation error (CWE-20). Check the entry
-      shape before reading keys.
+      Loop variable `$X` is read as a mapping, but the loop does not start with
+      `if not isinstance($X, dict):` and an exit. A non-object entry then raises `AttributeError` or `TypeError` instead
+      of a validation error (CWE-20). Make that check the first statement of the loop.
     metadata:
       cwe: ["CWE-20: Improper Input Validation"]
       references: ["https://cwe.mitre.org/data/definitions/20.html"]
@@ -38,8 +38,7 @@ rules:
         - planted.py
     match:
       all:
-        - &entry_read
-          any:
+        - any:
             - $X.get(...)
             - $X["..."]
         - inside:
@@ -50,221 +49,93 @@ rules:
               - |
                 for (..., $X, ...) in $ITER:
                   ...
-        # Body of a positive guard in the same loop; the condition and the `else` stay checked.
+        # `$...BEFORE` stays in the statement list of the branch; a plain `...` would also accept an exit inside a nested
+        # statement. `return ...` covers a bare `return`, but `raise ...` does not cover a bare `raise`.
         - not:
             inside:
               all:
                 - any:
                     - |
                       for $X in $ITER:
+                        if not isinstance($X, $TYPE):
+                          $...BEFORE
+                          continue
                         ...
-                        if isinstance($X, $POSITIVE_TYPE):
-                          ...
-                          $S
-                          ...
+                        $S
                         ...
                     - |
                       for $X in $ITER:
+                        if not isinstance($X, $TYPE):
+                          $...BEFORE
+                          break
                         ...
-                        if ... and isinstance($X, $POSITIVE_TYPE) and ...:
-                          ...
-                          $S
-                          ...
+                        $S
+                        ...
+                    - |
+                      for $X in $ITER:
+                        if not isinstance($X, $TYPE):
+                          $...BEFORE
+                          raise ...
+                        ...
+                        $S
+                        ...
+                    - |
+                      for $X in $ITER:
+                        if not isinstance($X, $TYPE):
+                          $...BEFORE
+                          raise
+                        ...
+                        $S
+                        ...
+                    - |
+                      for $X in $ITER:
+                        if not isinstance($X, $TYPE):
+                          $...BEFORE
+                          return ...
+                        ...
+                        $S
                         ...
                     - |
                       for (..., $X, ...) in $ITER:
+                        if not isinstance($X, $TYPE):
+                          $...BEFORE
+                          continue
                         ...
-                        if isinstance($X, $POSITIVE_TYPE):
-                          ...
-                          $S
-                          ...
+                        $S
                         ...
                     - |
                       for (..., $X, ...) in $ITER:
+                        if not isinstance($X, $TYPE):
+                          $...BEFORE
+                          break
                         ...
-                        if ... and isinstance($X, $POSITIVE_TYPE) and ...:
-                          ...
-                          $S
-                          ...
+                        $S
+                        ...
+                    - |
+                      for (..., $X, ...) in $ITER:
+                        if not isinstance($X, $TYPE):
+                          $...BEFORE
+                          raise ...
+                        ...
+                        $S
+                        ...
+                    - |
+                      for (..., $X, ...) in $ITER:
+                        if not isinstance($X, $TYPE):
+                          $...BEFORE
+                          raise
+                        ...
+                        $S
+                        ...
+                    - |
+                      for (..., $X, ...) in $ITER:
+                        if not isinstance($X, $TYPE):
+                          $...BEFORE
+                          return ...
+                        ...
+                        $S
                         ...
               where:
-                - metavariable: $POSITIVE_TYPE
+                - metavariable: $TYPE
                   regex: ^(dict|Mapping|[A-Za-z_][\w.]*\.Mapping)$
                 - focus: $S
-        # Only operands after the guard run exclusively for mappings.
-        - not:
-            inside:
-              all:
-                - ... and isinstance($X, $SHORT_CIRCUIT_TYPE) and ... and $RIGHT and ...
-              where:
-                - metavariable: $SHORT_CIRCUIT_TYPE
-                  regex: ^(dict|Mapping|[A-Za-z_][\w.]*\.Mapping)$
-                - focus: $RIGHT
-        # Ellipses in the negated-guard exemptions can reach into the invalid branch.
-        - any:
-            - inside:
-                all:
-                  - |
-                    if not isinstance($X, $INVALID_TYPE):
-                      ...
-                      $B
-                      ...
-                where:
-                  - metavariable: $INVALID_TYPE
-                    regex: ^(dict|Mapping|[A-Za-z_][\w.]*\.Mapping)$
-                  - focus: $B
-            - all:
-                # Semgrep needs a positive match in this alternative to filter with `not`.
-                - *entry_read
-                - not:
-                    inside:
-                      all:
-                        - any:
-                            # `else` of a negated guard in the same loop.
-                            - |
-                              for $X in $ITER:
-                                ...
-                                if not isinstance($X, $NEGATED_TYPE):
-                                  ...
-                                else:
-                                  ...
-                                  $S
-                                  ...
-                                ...
-                            - |
-                              for (..., $X, ...) in $ITER:
-                                ...
-                                if not isinstance($X, $NEGATED_TYPE):
-                                  ...
-                                else:
-                                  ...
-                                  $S
-                                  ...
-                                ...
-                            # Statements after an exiting negated guard in the same loop.
-                            # Ellipsis metavariables stay within the invalid branch's statement list.
-                            # Unlike plain ellipses, they cannot reach an exit inside a nested statement.
-                            - |
-                              for $X in $ITER:
-                                ...
-                                if not isinstance($X, $NEGATED_TYPE):
-                                  $...BEFORE
-                                  continue
-                                  $...AFTER
-                                ...
-                                $S
-                                ...
-                            - |
-                              for $X in $ITER:
-                                ...
-                                if not isinstance($X, $NEGATED_TYPE):
-                                  $...BEFORE
-                                  break
-                                  $...AFTER
-                                ...
-                                $S
-                                ...
-                            - |
-                              for $X in $ITER:
-                                ...
-                                if not isinstance($X, $NEGATED_TYPE):
-                                  $...BEFORE
-                                  raise ...
-                                  $...AFTER
-                                ...
-                                $S
-                                ...
-                            - |
-                              for $X in $ITER:
-                                ...
-                                if not isinstance($X, $NEGATED_TYPE):
-                                  $...BEFORE
-                                  raise
-                                  $...AFTER
-                                ...
-                                $S
-                                ...
-                            - |
-                              for $X in $ITER:
-                                ...
-                                if not isinstance($X, $NEGATED_TYPE):
-                                  $...BEFORE
-                                  return ...
-                                  $...AFTER
-                                ...
-                                $S
-                                ...
-                            - |
-                              for $X in $ITER:
-                                ...
-                                if not isinstance($X, $NEGATED_TYPE):
-                                  $...BEFORE
-                                  return
-                                  $...AFTER
-                                ...
-                                $S
-                                ...
-                            - |
-                              for (..., $X, ...) in $ITER:
-                                ...
-                                if not isinstance($X, $NEGATED_TYPE):
-                                  $...BEFORE
-                                  continue
-                                  $...AFTER
-                                ...
-                                $S
-                                ...
-                            - |
-                              for (..., $X, ...) in $ITER:
-                                ...
-                                if not isinstance($X, $NEGATED_TYPE):
-                                  $...BEFORE
-                                  break
-                                  $...AFTER
-                                ...
-                                $S
-                                ...
-                            - |
-                              for (..., $X, ...) in $ITER:
-                                ...
-                                if not isinstance($X, $NEGATED_TYPE):
-                                  $...BEFORE
-                                  raise ...
-                                  $...AFTER
-                                ...
-                                $S
-                                ...
-                            - |
-                              for (..., $X, ...) in $ITER:
-                                ...
-                                if not isinstance($X, $NEGATED_TYPE):
-                                  $...BEFORE
-                                  raise
-                                  $...AFTER
-                                ...
-                                $S
-                                ...
-                            - |
-                              for (..., $X, ...) in $ITER:
-                                ...
-                                if not isinstance($X, $NEGATED_TYPE):
-                                  $...BEFORE
-                                  return ...
-                                  $...AFTER
-                                ...
-                                $S
-                                ...
-                            - |
-                              for (..., $X, ...) in $ITER:
-                                ...
-                                if not isinstance($X, $NEGATED_TYPE):
-                                  $...BEFORE
-                                  return
-                                  $...AFTER
-                                ...
-                                $S
-                                ...
-                      where:
-                        - metavariable: $NEGATED_TYPE
-                          regex: ^(dict|Mapping|[A-Za-z_][\w.]*\.Mapping)$
-                        - focus: $S
