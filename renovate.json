@@ -72,7 +72,7 @@
       "versioningTemplate": "semver"
     },
     {
-      "currentValueTemplate": "HEAD",
+      "currentValueTemplate": "main",
       "customType": "regex",
       "datasourceTemplate": "git-refs",
       "depNameTemplate": "praetor-workflow-engine-pin",

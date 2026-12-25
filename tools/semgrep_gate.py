@@ -38,15 +38,7 @@ class Exemption(NamedTuple):
     lines: tuple[int, ...]
 
 
-EXCEPTIONS = {
-    (".config/lefthook/scripts/common.py", AUDIT_RULE): Exemption(
-        "2026-12-22",
-        "C",
-        "2026-12-12",
-        "Praetor renders this digest-pinned hook runner; it starts argv lists without a shell (praetor#1854)",
-        lines=(383, 443),
-    ),
-}
+EXCEPTIONS: dict[tuple[str, str], Exemption] = {}
 SUFFIXES = frozenset({".cs", ".js", ".mjs", ".cjs", ".ts", ".mts", ".py", ".yml", ".yaml"})
 # Two scans (self-test, then the tree) plus the earlier steps fit the CI scanners job's 15 minutes; both took 25 s
 # together on ubuntu-24.04 (run 41312005329).
