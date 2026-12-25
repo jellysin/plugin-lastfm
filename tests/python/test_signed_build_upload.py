@@ -58,8 +58,12 @@ class SignedBuildUploadTests(unittest.TestCase):
         )
 
     def test_upload_before_signing_is_reported(self):
+        for step in (UPLOAD_STEP, SIGN_STEP):
+            found = self.text.count(step)
+            self.assertEqual(
+                1, found, f"build-signed.yml must contain this text once: {step!r}"
+            )
         head, _, upload = self.text.rpartition(UPLOAD_STEP)
-        self.assertEqual(1, head.count(SIGN_STEP))
         planted = head.replace(SIGN_STEP, UPLOAD_STEP + upload + SIGN_STEP)
         self.assertEqual(
             [
