@@ -25,6 +25,24 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
         lock (gate) return runs.ContainsKey(userId);
     }
 
+    /// <summary>Reads the stored review and whether a run was active at any point of the read.</summary>
+    public async Task<FavouriteReview> GetReviewAsync(Guid userId, CancellationToken request)
+    {
+        // Both sides of the read: a run that ends during it may have written after it, a run that starts during it is about to write.
+        var running = IsRunning(userId);
+        var review = await favourites.GetReviewAsync(userId, request).ConfigureAwait(false);
+        return review with { Running = running || IsRunning(userId) };
+    }
+
+    /// <summary>Handles one removal. The answer is the stored decision itself: no later read can fail after it.</summary>
+    public async Task<FavouriteReview> ReviewRemovalAsync(Guid userId, Guid reviewId, bool apply, CancellationToken request)
+    {
+        // Sampled while the user's lock is held: a run seen here has yet to write, one that ended is part of the review.
+        var running = false;
+        var review = await favourites.ReviewRemovalAsync(userId, reviewId, apply, () => running = IsRunning(userId), request).ConfigureAwait(false);
+        return review with { Running = running || IsRunning(userId) };
+    }
+
     /// <summary>Waits for the selected run within the request budget and falls back to the stored state on timeout.</summary>
     public async Task<FavouriteReview> SyncAsync(Guid userId, CancellationToken request) =>
         await SyncForAccountAsync(userId, favourites.GetAccountOperationToken(userId), request).ConfigureAwait(false);
@@ -32,24 +50,24 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
     internal async Task<FavouriteReview> SyncForAccountAsync(Guid userId, CancellationToken account, CancellationToken request)
     {
         // A disconnected account has no run to wait for; the stored review is the answer.
-        if (Select(userId, account) is not { } run) return await favourites.GetReviewAsync(userId, request).ConfigureAwait(false);
+        if (Select(userId, account) is not { } run) return await GetReviewAsync(userId, request).ConfigureAwait(false);
         RunResult result = default;
         try { result = await run.Completion.WaitAsync(RequestWait, clock, request).ConfigureAwait(false); }
         catch (TimeoutException) { }
         if (!run.AccountToken.IsCancellationRequested && result.Failure is { } failure) ExceptionDispatchInfo.Capture(failure).Throw();
         // Storage, not the run's snapshot: a review handled after the run wrote it must not come back.
-        return await favourites.GetReviewAsync(userId, request).ConfigureAwait(false);
+        return await GetReviewAsync(userId, request).ConfigureAwait(false);
     }
 
     public async Task<FavouriteReview> SetEnabledAsync(Guid userId, bool enabled, CancellationToken request)
     {
-        var review = await favourites.GetReviewAsync(userId, request).ConfigureAwait(false);
+        var review = await GetReviewAsync(userId, request).ConfigureAwait(false);
         if (review.Enabled != enabled)
         {
             await StopAsync(userId, request).ConfigureAwait(false);
             review = await favourites.SetEnabledAsync(userId, enabled, request).ConfigureAwait(false);
         }
-        return enabled ? await SyncAsync(userId, request).ConfigureAwait(false) : review;
+        return enabled ? await SyncAsync(userId, request).ConfigureAwait(false) : review with { Running = review.Running || IsRunning(userId) };
     }
 
     /// <summary>Waits for the selected run; the token ends the waiting, not the run.</summary>

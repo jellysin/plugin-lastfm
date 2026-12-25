@@ -8,7 +8,11 @@ namespace JellySin.Plugin.Lastfm.Features;
 public sealed record FavouriteRemoval(Guid Id, Guid ItemId, MusicTrack Track, string RemoveFrom,
     string LocalRevision = "", DateTimeOffset? RemoteLovedAt = null);
 public sealed record FavouriteReview(bool Enabled, IReadOnlyList<FavouriteRemoval> Pending, DateTimeOffset? LastSync,
-    string? Status);
+    string? Status)
+{
+    /// <summary>Whether a run can still change this review. Only <see cref="FavouriteRuns"/> knows and sets it.</summary>
+    public bool Running { get; init; }
+}
 public sealed record FavouriteObservation(MusicTrack Track, bool Local, bool Remote,
     string LocalRevision = "", DateTimeOffset? RemoteLovedAt = null);
 public sealed record FavouriteAddition(Guid ItemId, MusicTrack Track, string Target, string LocalRevision);
@@ -122,7 +126,11 @@ public sealed class FavouritesService(MusicApi api, IMusicLibrary library, IMusi
         await ReconcileAsync(userId, local, remoteTrack, state, additions, ct).ConfigureAwait(false);
     }
 
-    public async Task<FavouriteReview> ReviewRemovalAsync(Guid userId, Guid reviewId, bool apply, CancellationToken ct)
+    public Task<FavouriteReview> ReviewRemovalAsync(Guid userId, Guid reviewId, bool apply, CancellationToken ct) =>
+        ReviewRemovalAsync(userId, reviewId, apply, null, ct);
+
+    /// <summary>Calls <paramref name="stored"/> after the decision is stored and before another run can change the review.</summary>
+    internal async Task<FavouriteReview> ReviewRemovalAsync(Guid userId, Guid reviewId, bool apply, Action? stored, CancellationToken ct)
     {
         using var accountOperation = accounts.LinkOperation(userId, ct);
         ct = accountOperation.Token;
@@ -153,6 +161,7 @@ public sealed class FavouritesService(MusicApi api, IMusicLibrary library, IMusi
         state.Observed[pending.ItemId] = new(local.Track, local.Favourite, apply ? false : remotelyLoved,
             local.FavouriteRevision, apply ? null : remoteTrack?.PlayedAt);
         await store.WriteAsync(userId, Key, state, ct).ConfigureAwait(false);
+        stored?.Invoke();
         return Review(state);
     }
 

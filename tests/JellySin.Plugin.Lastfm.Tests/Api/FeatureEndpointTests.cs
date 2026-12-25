@@ -49,7 +49,7 @@ public sealed class FeatureEndpointTests
         using var fixture = new FeatureFixture();
         await fixture.InitializeAsync();
         var local = fixture.AddLocal("Favourite track", true);
-        var controller = Attach(new FavouritesController(fixture.Favourites, fixture.Runs), fixture.Core.UserId);
+        var controller = Attach(new FavouritesController(fixture.Runs), fixture.Core.UserId);
         Assert.False((await controller.Get(TestContext.Current.CancellationToken)).Enabled);
         Assert.True((await controller.Enable(new ToggleRequest(true), TestContext.Current.CancellationToken)).Enabled);
         Assert.Single(fixture.Loved);
@@ -76,7 +76,7 @@ public sealed class FeatureEndpointTests
         var matching = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
         fixture.Library.OnMatch = ct => { matching.TrySetResult(); release.Wait(ct); };
-        var controller = Attach(new FavouritesController(fixture.Favourites, runs), fixture.Core.UserId);
+        var controller = Attach(new FavouritesController(runs), fixture.Core.UserId);
         var ct = TestContext.Current.CancellationToken;
 
         var saved = await controller.Enable(new ToggleRequest(true), ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
@@ -99,27 +99,120 @@ public sealed class FeatureEndpointTests
         await fixture.InitializeAsync();
         var local = fixture.AddLocal("Loved on Last.fm");
         fixture.Loved.Add(local.Track);
-        var store = new RunEndsDuringRead(fixture.Core.Store);
-        var service = new FavouritesService(fixture.Api, fixture.Library, fixture.Library, store, fixture.Locks, fixture.Core.Clock,
-            fixture.Core.Accounts, fixture.FavouriteLog, fixture.Reuse);
-        // The request wait is real time: the test holds a run past it while the run itself keeps going.
-        using var runs = new FavouriteRuns(service, TimeProvider.System, NullLogger<FavouriteRuns>.Instance)
-        {
-            RequestWait = TimeSpan.FromMilliseconds(50),
-        };
+        var (store, runs, controller) = Hooked(fixture);
+        using var ownedRuns = runs;
         var matching = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
         fixture.Library.OnMatch = ct => { matching.TrySetResult(); release.Wait(ct); };
-        var controller = Attach(new FavouritesController(service, runs), fixture.Core.UserId);
         var ct = TestContext.Current.CancellationToken;
         await controller.Enable(new ToggleRequest(true), ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
         await matching.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
 
-        store.EndRun = () => runs.ReleaseToEndAsync(fixture.Core.UserId, release, ct);
+        store.DuringRead = () => runs.ReleaseToEndAsync(fixture.Core.UserId, release, ct);
         var view = await (sync ? controller.Sync(ct) : controller.Get(ct)).WaitAsync(TimeSpan.FromSeconds(20), ct);
 
-        Assert.Null(store.EndRun);
+        Assert.Null(store.DuringRead);
         Assert.True(view.Running || view.LastSync is not null, "An unfinished review was reported as finished.");
+    }
+
+    [Fact]
+    public async Task AReviewReadWhileARunStartsIsReportedAsRunning()
+    {
+        using var fixture = new FeatureFixture();
+        await fixture.InitializeAsync();
+        var (store, runs, controller) = Hooked(fixture);
+        using var ownedRuns = runs;
+        var ct = TestContext.Current.CancellationToken;
+        await controller.Enable(new ToggleRequest(true), ct);
+        fixture.Loved.Add(fixture.AddLocal("Loved on Last.fm").Track);
+        using var release = new ManualResetEventSlim();
+        fixture.Library.OnMatch = release.Wait;
+
+        store.DuringRead = () => { Assert.Equal(FavouriteStart.Accepted, runs.TryStart(fixture.Core.UserId)); return Task.CompletedTask; };
+        var view = await controller.Get(ct);
+
+        Assert.Null(store.DuringRead);
+        Assert.True(view.Running, "A review read before a run wrote its result was reported as finished.");
+        await runs.ReleaseToEndAsync(fixture.Core.UserId, release, ct);
+        Assert.False((await controller.Get(ct)).Running);
+    }
+
+    [Fact]
+    public async Task AStoredRemovalDecisionIsAnsweredWithoutAnotherRead()
+    {
+        using var fixture = new FeatureFixture();
+        await fixture.InitializeAsync();
+        var local = fixture.AddLocal("Favourite track", true);
+        var (store, runs, controller) = Hooked(fixture);
+        using var ownedRuns = runs;
+        var ct = TestContext.Current.CancellationToken;
+        await controller.Enable(new ToggleRequest(true), ct);
+        fixture.Library.Items[local.Id] = local with { Favourite = false };
+        var removal = Assert.Single((await controller.Sync(ct)).Pending);
+
+        // The caller goes away and storage fails right after the decision is stored.
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        store.AfterWrite = () =>
+        {
+            store.DuringRead = () => throw new IOException("The stored favourites cannot be read.");
+            request.Cancel();
+        };
+        var view = await controller.Review(new RemovalDecision(removal.Id, true), request.Token);
+
+        Assert.NotNull(store.DuringRead);
+        Assert.Empty(view.Pending);
+        Assert.False(view.Running);
+        Assert.Empty(fixture.Loved);
+    }
+
+    [Fact]
+    public async Task ARemovalDecisionReportsARunThatWaitsForIt()
+    {
+        using var fixture = new FeatureFixture();
+        await fixture.InitializeAsync();
+        var local = fixture.AddLocal("Favourite track", true);
+        var (store, runs, controller) = Hooked(fixture);
+        using var ownedRuns = runs;
+        var ct = TestContext.Current.CancellationToken;
+        await controller.Enable(new ToggleRequest(true), ct);
+        fixture.Library.Items[local.Id] = local with { Favourite = false };
+        var removal = Assert.Single((await controller.Sync(ct)).Pending);
+        fixture.Loved.Add(fixture.AddLocal("Loved on Last.fm").Track);
+        using var release = new ManualResetEventSlim();
+
+        store.AfterWrite = () =>
+        {
+            fixture.Library.OnMatch = release.Wait;
+            Assert.Equal(FavouriteStart.Accepted, runs.TryStart(fixture.Core.UserId));
+        };
+        var view = await controller.Review(new RemovalDecision(removal.Id, true), ct);
+
+        Assert.Empty(view.Pending);
+        Assert.True(view.Running, "A review that a waiting run can still change was reported as finished.");
+        await runs.ReleaseToEndAsync(fixture.Core.UserId, release, ct);
+    }
+
+    [Fact]
+    public async Task ARemovalDecisionIsAnnouncedBeforeAnotherRunCanStart()
+    {
+        using var fixture = new FeatureFixture();
+        await fixture.InitializeAsync();
+        var local = fixture.AddLocal("Favourite track", true);
+        var ct = TestContext.Current.CancellationToken;
+        await fixture.Runs.SetEnabledAsync(fixture.Core.UserId, true, ct);
+        fixture.Library.Items[local.Id] = local with { Favourite = false };
+        var removal = Assert.Single((await fixture.Runs.SyncAsync(fixture.Core.UserId, ct)).Pending);
+
+        Task<IDisposable>? next = null;
+        var held = false;
+        await fixture.Favourites.ReviewRemovalAsync(fixture.Core.UserId, removal.Id, true, () =>
+        {
+            next = fixture.Locks.EnterAsync(fixture.Core.UserId, ct);
+            held = !next.IsCompleted;
+        }, ct);
+
+        Assert.True(held, "The user's lock was free before the decision was announced.");
+        (await next!.WaitAsync(TimeSpan.FromSeconds(10), ct)).Dispose();
     }
 
     [Fact]
@@ -177,7 +270,7 @@ public sealed class FeatureEndpointTests
             new JellySin.Plugin.Lastfm.Features.MusicTrack("Artist", "Track " + index), "Lastfm")).ToList();
         await fixture.Core.Store.WriteAsync(fixture.Core.UserId, "feature-favourites", new FavouriteState(true, [], pending,
             fixture.Core.Clock.GetUtcNow(), "Review pending changes"), TestContext.Current.CancellationToken);
-        var controller = Attach(new FavouritesController(fixture.Favourites, fixture.Runs), fixture.Core.UserId);
+        var controller = Attach(new FavouritesController(fixture.Runs), fixture.Core.UserId);
         var result = await controller.Get(TestContext.Current.CancellationToken, page);
         Assert.Equal(expectedCount, result.Pending.Count);
         Assert.Equal(401, result.Total);
@@ -238,6 +331,19 @@ public sealed class FeatureEndpointTests
         manager.VerifyNoOtherCalls();
     }
 
+    private static (HookedFavourites Store, FavouriteRuns Runs, FavouritesController Controller) Hooked(FeatureFixture fixture)
+    {
+        var store = new HookedFavourites(fixture.Core.Store);
+        var service = new FavouritesService(fixture.Api, fixture.Library, fixture.Library, store, fixture.Locks, fixture.Core.Clock,
+            fixture.Core.Accounts, fixture.FavouriteLog, fixture.Reuse);
+        // The request wait is real time: a test can hold a run past it while the run itself keeps going.
+        var runs = new FavouriteRuns(service, TimeProvider.System, NullLogger<FavouriteRuns>.Instance)
+        {
+            RequestWait = TimeSpan.FromMilliseconds(50),
+        };
+        return (store, runs, Attach(new FavouritesController(runs), fixture.Core.UserId));
+    }
+
     private static T Attach<T>(T controller, Guid userId) where T : ControllerBase
     {
         controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
@@ -245,22 +351,30 @@ public sealed class FeatureEndpointTests
         return controller;
     }
 
-    /// <summary>Ends the held run after the stored favourites were read and before the reader gets them.</summary>
-    private sealed class RunEndsDuringRead(IStateStore inner) : IStateStore
+    /// <summary>Calls back once between the read of the stored favourites and its reader, or once after they were written.</summary>
+    private sealed class HookedFavourites(IStateStore inner) : IStateStore
     {
-        public Func<Task>? EndRun { get; set; }
+        private const string Key = "feature-favourites";
+
+        public Func<Task>? DuringRead { get; set; }
+        public Action? AfterWrite { get; set; }
 
         public async Task<T?> ReadAsync<T>(Guid userId, string key, CancellationToken cancellationToken)
         {
             var value = await inner.ReadAsync<T>(userId, key, cancellationToken).ConfigureAwait(false);
-            if (key != "feature-favourites" || EndRun is not { } endRun) return value;
-            EndRun = null;
-            await endRun().ConfigureAwait(false);
+            if (key != Key || DuringRead is not { } duringRead) return value;
+            DuringRead = null;
+            await duringRead().ConfigureAwait(false);
             return value;
         }
 
-        public Task WriteAsync<T>(Guid userId, string key, T value, CancellationToken cancellationToken) =>
-            inner.WriteAsync(userId, key, value, cancellationToken);
+        public async Task WriteAsync<T>(Guid userId, string key, T value, CancellationToken cancellationToken)
+        {
+            await inner.WriteAsync(userId, key, value, cancellationToken).ConfigureAwait(false);
+            if (key != Key || AfterWrite is not { } afterWrite) return;
+            AfterWrite = null;
+            afterWrite();
+        }
 
         public Task<T> UpdateAsync<T>(Guid userId, string key, Func<T?, T> update, CancellationToken cancellationToken) =>
             inner.UpdateAsync(userId, key, update, cancellationToken);
