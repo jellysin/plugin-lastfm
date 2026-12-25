@@ -122,17 +122,69 @@ UNCHECKED_BODIES = (
     'if not isinstance(entry, dict):\n    pass\nelse:\n    entry["name"]{mark}',
     'isinstance(entry, dict) and entry.get("name"){mark}',
 )
+CHECK = "if not isinstance(entry, dict):\n    continue\n"
+# Loop bodies that bind the variable again after the check: the old check no longer counts, a new one does.
+REBOUND_BODIES = (
+    'entry = None\nentry["name"]{mark}',
+    'entry["name"]\nentry = rows[0]\nentry["name"]{mark}',
+    'entry = entry["child"]\nentry["name"]{mark}',
+    'entry = other\nif strict:\n    entry.get("name"){mark}',
+    'if strict:\n    entry = other\n    entry["name"]{mark}',
+    # The new check tests something else, does not always run or exit, or comes before another assignment.
+    'entry = other\nif not isinstance(entry, list):\n    continue\nentry["name"]{mark}',
+    'entry = other\nif strict:\n    if not isinstance(entry, dict):\n        continue\nentry["name"]{mark}',
+    'entry = other\nif not isinstance(entry, dict):\n    if strict:\n        continue\nentry["name"]{mark}',
+    'entry = other\nif not isinstance(entry, dict):\n    for row in rows:\n        continue\nentry["name"]{mark}',
+    f'entry = other\n{CHECK}entry["name"]\nentry = None\nentry["name"]{{mark}}',
+    f'entry = other\n{CHECK}entry["name"]\nentry = other\nentry["name"]{{mark}}',
+    # Accepted: a new check with each exit and type, and assignments that do not bind the loop variable.
+    f'entry = other\nlog(entry)\n{CHECK}entry["name"]',
+    f'entry = other\n{CHECK}entry["name"]\nif strict:\n    entry.get("name")',
+    'entry = other\nif not isinstance(entry, dict):\n    break\nentry["name"]',
+    'entry = other\nif not isinstance(entry, dict):\n    raise ValueError(entry)\nentry["name"]',
+    'entry = other\nif not isinstance(entry, dict):\n    raise\nentry["name"]',
+    'entry = other\nif not isinstance(entry, dict):\n    log(entry)\n    return None\nentry["name"]',
+    'entry = other\nif not isinstance(entry, Mapping):\n    continue\nentry["name"]',
+    'entry = other\nif not isinstance(entry, typing.Mapping):\n    continue\nentry["name"]',
+    'first = other\nentry["name"]',
+    'entry["name"] = other\nentry["name"]',
+)
+# Unsafe reads that the rule misses, one or more per known limit in the header of the rule file. When the rule starts to
+# report one, move it to the reported cases and check the header and issue 338.
+MISSED_BODIES = (
+    'if strict:\n    entry = other\nentry["name"]',
+    'entry: dict = other\nentry["name"]',
+    'entry, first = other\nentry["name"]',
+    'first = entry = other\nentry["name"]',
+    'if (entry := other):\n    log(entry)\nentry["name"]',
+    'with other as entry:\n    log(entry)\nentry["name"]',
+    'try:\n    log(entry)\nexcept ValueError as entry:\n    entry["name"]',
+    'match other:\n    case entry:\n        log(entry)\nentry["name"]',
+    'for entry in other:\n    log(entry)\nentry["name"]',
+    'while strict:\n    entry["name"]\n    entry = other',
+    'log([row["name"] for row in other])',
+    'log(row.get("name") for row in other)',
+    'log({row["name"] for row in other})',
+    'log({row["name"]: row for row in other})',
+)
+MISSED_LOOPS = (
+    'for entry in rows:\n    first = entry\n    first["name"]',
+    'for entry in rows:\n    log(entry)\nelse:\n    entry["name"]',
+    'for entry in rows:\n    log(entry)\nentry["name"]',
+    'for [index, entry] in rows:\n    entry["name"]',
+    'for index, (first, entry) in rows:\n    entry["name"]',
+)
 ACCEPTED_TYPES = ("dict", "Mapping", "typing.Mapping", "collections.abc.Mapping")
 LOOPS = (("single", "entry in rows"), ("pair", "index, entry in enumerate(rows)"), ("first", "entry, index in rows"))
 
 
 def entry_shape_cases() -> list[str]:
-    """Plant loops that read entries without the accepted check, checks of each accepted type, and XML readers."""
+    """Plant loops with and without the accepted check, loops with the known limits of the rule, and XML readers."""
     lines = []
     for kind, loop in LOOPS:
-        for number, body in enumerate(UNCHECKED_BODIES):
+        for number, body in enumerate((*UNCHECKED_BODIES, *(CHECK + body for body in REBOUND_BODIES + MISSED_BODIES))):
             lines.extend([
-                f"def unchecked_{kind}_{number}(rows, other, strict, context, log):",
+                f"def body_{kind}_{number}(rows, other, strict, context, log):",
                 f"    for {loop}:",
                 indent(body.replace("{mark}", f"  # {MARK}"), "        "),
             ])
@@ -146,6 +198,8 @@ def entry_shape_cases() -> list[str]:
                 "        if strict:",
                 '            entry.get("name")',
             ])
+    for number, loop in enumerate(MISSED_LOOPS):
+        lines.extend([f"def missed_{number}(rows, log):", indent(loop, "    ")])
     lines.extend([
         'for entry in DOCUMENT.iter("PackageReference"):',
         f'    entry.get("Include")  # {MARK}',
