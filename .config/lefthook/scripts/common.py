@@ -267,7 +267,7 @@ def _start(args, **options):
     if not argv:
         raise HookError("checkpoint process argv must not be empty")
     return subprocess.Popen(  # noqa: S603, E501, RUF100 2026-12-19  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit - 2026-12-24 argv from tracked hook code without a shell
-        argv, shell=False, **options
+        argv, shell=False, **options  # nosec B603  # noqa: E501, RUF100 2026-12-25  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args - 2026-12-25 argv from tracked hook code without a shell
     )
 
 
