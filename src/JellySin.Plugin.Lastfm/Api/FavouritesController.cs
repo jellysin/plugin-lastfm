@@ -32,7 +32,7 @@ public sealed class FavouritesController(FavouritesService favourites, Favourite
         return await ViewAsync(1, cancellationToken).ConfigureAwait(false);
     }
 
-    // The flag is read before the review: a run that ends in between is still reported as running, so the page asks again.
+    // The flag is read before the review: a run that ends in between is still reported as running, never an old review as the finished one.
     private async Task<FavouriteReviewView> ViewAsync(int page, CancellationToken cancellationToken)
     {
         var running = runs.IsRunning(CallerId);
