@@ -40,7 +40,8 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
     /// <summary>Handles one removal. The answer is the stored decision itself: no later read can fail after it.</summary>
     public async Task<FavouriteReview> ReviewRemovalAsync(Guid userId, Guid reviewId, bool apply, CancellationToken request)
     {
-        // Sampled while the user's lock is held: a run seen here has yet to write, one that ended is part of the review.
+        // Sampled while the user's lock is held: a run seen here may still change the review or may just be finishing;
+        // one no longer listed is part of the review.
         var running = false;
         var review = await favourites.ReviewRemovalAsync(userId, reviewId, apply, () => running = IsRunning(userId), request).ConfigureAwait(false);
         return review with { Running = running || IsRunning(userId) };
