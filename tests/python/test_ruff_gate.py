@@ -29,11 +29,19 @@ from semgrep_gate import (  # noqa: E402 - module imported after sys.path manipu
 ENTRY = '".config/lefthook/scripts/common.py" = ["S603"]'
 NOTE = "# expires 2026-11-20 (MEL C, entered 2026-11-10): rendered by Praetor"
 PY = frozenset({".py"})
+COMMON = ".config/lefthook/scripts/common.py"
 
 
 def config(*lines: str) -> str:
     """Return ruff.toml text with one select code and the given per-file-ignores lines."""
     return "\n".join(['[lint]', 'select = ["S603"]', "", "[lint.per-file-ignores]", *lines, ""])
+
+
+def refused_rows(text: str) -> list[str]:
+    """Return the per-file rows that are not the plain path of a file, or that name common.py."""
+    rows = tomllib.loads(text)["lint"].get("per-file-ignores", {})
+    paths = {row: (ruff_gate.ROOT / row).resolve() for row in rows}
+    return [row for row, path in paths.items() if not path.is_file() or path == ruff_gate.ROOT / COMMON]
 
 
 class PinTests(unittest.TestCase):
@@ -118,6 +126,23 @@ class ConfigTests(unittest.TestCase):
         select = data.get("lint", {}).get("select", [])
         for rule in ("EXE001", "EXE002", "EXE003", "EXE004", "EXE005"):
             self.assertIn(rule, select)
+
+    def test_committed_exceptions_name_one_file_other_than_common(self):
+        """Every committed per-file row is the plain path of a file other than the hook runner Praetor renders."""
+        self.assertEqual(refused_rows(ruff_gate.CONFIG.read_text(encoding="utf-8")), [])
+
+    def test_accepts_the_plain_path_of_another_file(self):
+        """A row that names one existing file is allowed."""
+        self.assertEqual(refused_rows(config('"tools/ruff_gate.py" = ["S603"]')), [])
+
+    def test_refuses_rows_that_can_cover_common(self):
+        """The path of common.py, a folder, a missing file and every pattern form are refused."""
+        for row in (
+            COMMON, f"./{COMMON}", "common.py", "**/common.py", "*.py", ".config/*", ".config/lefthook/scripts",
+            ".config/lefthook/scripts/{common,x}.py", ".config/lefthook/scripts/commo[n].py", "!tools/*.py",
+        ):
+            with self.subTest(row=row):
+                self.assertEqual(refused_rows(config(f'"{row}" = ["S603"]')), [row])
 
 
 class ExceptionTests(unittest.TestCase):
