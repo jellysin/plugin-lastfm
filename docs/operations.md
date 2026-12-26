@@ -384,7 +384,7 @@ came since the last run, or a folder was removed, the run matches every loved tr
 line that begins `The library changed more than`. A new love or a removal on Last.fm changes
 page 1, so the next run reads the whole collection again. The server keeps this in
 memory only, for at most 24 hours, 8 users and 10,000 tracks per user, and a
-restart discards it. The [benchmarks](../benchmarks/README.md#favourite-synchronization)
+restart discards it. The [benchmarks](https://github.com/jellysin/plugin-lastfm/blob/main/benchmarks/README.md#favourite-synchronization)
 show what it changes.
 
 A run that finishes writes one line at information level:
