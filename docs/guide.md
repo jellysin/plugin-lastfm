@@ -5,6 +5,10 @@ Each listener opens their personal controls from **User settings > Last.fm**,
 while administrators manage server-wide rules under **Dashboard > Plugins >
 JellySin Last.fm**.
 
+!!! note "This page describes version 0.6.0 and later"
+
+    For version 0.5.0, see [Which version you get](get-started.md#which-version-you-get).
+
 ## Scrobbling
 
 ### What it does
@@ -63,7 +67,7 @@ JellySin Last.fm**.
 - Last.fm ignore code 4 (timestamp too new) and code 5 (daily scrobble limit
   exceeded) hold later plays for that user so order is preserved. Code 4
   retries automatically with backoff up to an hour; code 5 waits until the user
-  selects **Retry** on the Delivery view.
+  selects **Retry retained submissions** under **Delivery status**.
 - If disk storage fails while Jellyfin runs, a bounded in-memory recovery
   buffer retries saving, which cannot survive a process crash or continued disk
   failure.
@@ -101,7 +105,9 @@ JellySin Last.fm**.
 
 ### Limits
 
-- Large collections take several 200-track runs to finish their first pass.
+- Large collections take several 200-track runs to finish their first pass. One
+  account can reconcile at most 20,000 tracks; above that the run stops with a
+  message.
 - Ambiguous tracks with multiple local candidates are left unchanged rather
   than guessed.
 - Background and manual sync runs never unlove a track on Last.fm or clear a
@@ -148,6 +154,8 @@ JellySin Last.fm**.
 - History import updates Jellyfin's aggregate play count and last-played date
   only. It does not sum local and remote counts, and it does not fabricate
   chronological play events in Jellyfin.
+- An import covers at most 100,000 different tracks from the Last.fm history; a
+  larger history stops with a message.
 - Confirmed imports apply in saved chunks of up to 200 tracks. Expired previews
   must be refreshed before applying.
 - Unmatched and ambiguous tracks are listed separately for review and left
@@ -216,6 +224,7 @@ JellySin Last.fm**.
 
 ### Limits
 
+- An account can keep at most 20 playlist recipes.
 - Playlists hold 1 to 200 accessible local Jellyfin tracks (subject to the
   owner's library permissions and parental limits) and never include
   off-library items.

@@ -2,6 +2,7 @@
  * Site design: the VMAFx documentation stylesheet without its chart rules,
  * copied from vidiko/vmafx docs/stylesheets/vmafx.css at commit
  * 2f0dc75f6db1e03848c25850b5fc013bb08e7329.
+ * Rules this site does not use are left out; its own rules are at the end.
  * It sets the colours and fonts of Material for MkDocs; no template override.
  * A shared fleet preset replaces this copy once it exists.
  */
@@ -498,7 +499,6 @@ body {
 
 .md-typeset a.headerlink,
 .md-typeset a.md-button,
-.md-typeset .grid.cards a.vx-card__link,
 .md-typeset a.footnote-ref,
 .md-typeset a.footnote-backref {
   text-decoration: none;
@@ -860,15 +860,6 @@ body {
   color: #a9b4c7;
 }
 
-.md-typeset .vx-section-label {
-  color: var(--vx-fg-2);
-  font-size: var(--vx-text-small);
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  margin: var(--vx-space-6) 0 var(--vx-space-3);
-  text-transform: uppercase;
-}
-
 /* "Start here": the ordered list as a row of numbered steps. */
 .md-typeset .vx-steps > ol {
   counter-reset: vx-step;
@@ -930,13 +921,6 @@ body {
 /* No edit button beside the hero. */
 .md-content__inner:has(.vx-hero) > .md-content__button {
   display: none;
-}
-
-/* The landing page's topic tables take the full width. */
-.md-typeset .vx-topics .md-typeset__table,
-.md-typeset .vx-topics table:not([class]) {
-  display: table;
-  width: 100%;
 }
 
 /* Backend cards: the whole card is its link; a short note under the label. */

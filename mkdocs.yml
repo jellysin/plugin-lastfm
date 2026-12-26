@@ -4,9 +4,8 @@
 site_name: JellySin Last.fm
 site_url: https://jellysin.github.io/plugin-lastfm/
 site_description: Last.fm scrobbling, favourites, insights, discovery and playlists for Jellyfin 12.
-repo_url: https://github.com/jellysin/plugin-lastfm
-repo_name: jellysin/plugin-lastfm
-edit_uri: edit/main/docs/
+# No repo_url: with it, the theme asks api.github.com for repository facts from
+# every reader's browser. The navigation links the repository instead.
 copyright: 'Code EUPL-1.2, documentation CC-BY-SA-4.0. Last.fm data keeps its own terms. <a href="https://github.com/jellysin/plugin-lastfm/blob/main/REUSE.toml">Licences by file</a>'
 docs_dir: docs
 site_dir: build/site
@@ -41,7 +40,6 @@ theme:
     - toc.follow
   icon:
     logo: material/music-note
-    repo: fontawesome/brands/github
 
 plugins:
   - search
@@ -103,3 +101,4 @@ nav:
       - Release readiness: release-readiness.md
       - Acceptance criteria: acceptance.md
       - Validation record: validation.md
+  - GitHub: https://github.com/jellysin/plugin-lastfm

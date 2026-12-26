@@ -5,6 +5,16 @@ connecting administrator and listener accounts, checking your first play, and
 removing the plugin. If you run an older Last.fm plugin, follow
 [Moving to JellySin Last.fm](migration.md) before you start.
 
+## Which version you get
+
+!!! note "These pages describe version 0.6.0 and later"
+
+    The plugin catalog may still offer version 0.5.0. That version runs on
+    Jellyfin 12.0 and later and has no **Last.fm** row in the user settings:
+    each user opens `/JellySin/Lastfm/` on the server instead. The
+    [releases page](https://github.com/jellysin/plugin-lastfm/releases) lists
+    what is published.
+
 ## Requirements
 
 - **Jellyfin 12.4 or later**: The plugin compiles against Jellyfin 12.4.0 and
@@ -35,15 +45,17 @@ removing the plugin. If you run an older Last.fm plugin, follow
 
 ## Install
 
-1. Sign in to Jellyfin as an administrator and open plugin repository settings
-   in the administrator dashboard.
-2. Add the JellySin Plugin Repository with this manifest address:
+1. Sign in to Jellyfin as an administrator, open **Dashboard > Plugins** and
+   select **Manage Repositories**.
+2. Select **New Repository** and add the JellySin Plugin Repository with this
+   address:
 
     ```text
     https://raw.githubusercontent.com/jellysin/repo/main/manifest.json
     ```
 
-3. Open the plugin catalog, select **JellySin Last.fm**, and install it.
+3. Go back to **Plugins**, show the **Available** ones, select **JellySin
+   Last.fm** and install it.
 4. Restart Jellyfin so the server loads the plugin.
 
 ## Connect as administrator
@@ -72,10 +84,10 @@ Each Jellyfin listener manages their own Last.fm account and preferences.
    active Jellyfin session, with no separate sign-in.
 3. Select **Connect Last.fm**, allow access on Last.fm in the same browser
    within 10 minutes, and wait for the browser to return connected.
-4. Enable scrobbling on the **Connection** view and configure any personal
-   exclusions (libraries, playback devices you have signed in on, or media
-   types) and optional features such as favourite synchronization, playlists or
-   the local scrobble log.
+4. Scrobbling is on after the first connect; the **Connection** view turns it
+   off. Set any personal exclusions (libraries, playback devices you have signed
+   in on, or media types) and optional features such as favourite
+   synchronization, playlists or the local scrobble log.
 
 ## First check that a play arrives
 

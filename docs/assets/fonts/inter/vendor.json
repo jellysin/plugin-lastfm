@@ -7,7 +7,7 @@
   "license_file": "LICENSE.txt",
   "fetched": "2026-10-03",
   "subset": {
-    "tool": "fonttools 4.60.1 with brotli 1.1.0 (scripts/docs/vendor_fonts.py)",
+    "tool": "fonttools 4.60.1 with brotli 1.1.0 (scripts/docs/vendor_fonts.py in vidiko/vmafx)",
     "unicodes": "U+0000-017F,U+0192,U+02C6-02DD,U+0391-03C9,U+2000-206F,U+2070-209F,U+20AC,U+2122,U+2190-21FF,U+2200-22FF,U+2308-230B,U+25A0-25FF,U+2713-2717,U+FEFF,U+FFFD",
     "layout_features": [
       "*"

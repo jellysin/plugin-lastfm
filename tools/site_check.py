@@ -1,27 +1,70 @@
-"""Refuse built site files that load external scripts, styles, fonts, images, frames or Mermaid."""
+"""Refuse a built site whose pages, styles or figures load anything from another host.
+
+The check is an allow-list: a web address may stand only where a browser never loads it, such as
+the target of a link or a canonical address. Everywhere else it is a finding, also in an element
+or attribute this file does not know. Script files (.js) are not read: the theme's own bundle
+names a host for Mermaid, which it contacts only for a "mermaid" class, and that class is refused.
+"""
 
 import argparse
+from collections.abc import Iterator
 from dataclasses import dataclass
+import html
 from html.parser import HTMLParser
 import os
 from pathlib import Path
 import re
 import sys
 import tempfile
-from urllib.parse import urlsplit
 
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_FILES = 10_000
 MAX_DIRECTORIES = 2_048
-MAX_ATTRIBUTES = 256
-SITE_SUFFIXES = (".html", ".css")
-LINK_RELS = frozenset({"stylesheet", "preload", "preconnect", "dns-prefetch", "icon", "modulepreload"})
-# One linear-time expression matching CSS url(...) and direct @import "..." / '...' strings.
-CSS_REFERENCE = re.compile(
-    r"""url\(\s*(?:"([^"]*)"\s*|'([^']*)'\s*|([^'")\s][^)]*))\)"""
-    r"""|@import\s+(?:"([^"]*)"|'([^']*)')""",
-    re.IGNORECASE,
+MAX_DETAIL = 120
+SITE_SUFFIXES = (".html", ".htm", ".xhtml", ".xht", ".css", ".svg")
+
+# Where a web address is text or a link a reader follows, never a load.
+LINK_TARGETS = frozenset({"href", "xlink:href"})
+LINK_ELEMENTS = frozenset({"a", "area"})
+PASSIVE_RELS = frozenset({"canonical", "alternate", "next", "prev", "license", "author", "edit"})
+TEXT_ATTRIBUTES = frozenset({"alt", "title", "value", "placeholder", "data-clipboard-text"})
+TEXT_PREFIXES = ("aria-", "xmlns")
+# Elements that run or render the content of a data:, blob: or javascript: address.
+ACTIVE_ATTRIBUTES = {
+    "script": frozenset({"src", "href", "xlink:href"}),
+    "iframe": frozenset({"src"}),
+    "frame": frozenset({"src"}),
+    "object": frozenset({"data"}),
+    "embed": frozenset({"src"}),
+    "link": frozenset({"href"}),
+}
+
+IGNORED_IN_URL = re.compile(r"[\x00-\x20]+")
+EXTERNAL_START = re.compile(r"(?:https?|wss?|ftp):|//", re.IGNORECASE)
+ACTIVE_START = re.compile(r"(?:data|blob|javascript|vbscript):", re.IGNORECASE)
+SCHEME = r"(?<![a-z0-9+.-])(?:https?|wss?|ftp):"
+# An address inside a longer value; "//" counts only where an address can begin.
+EMBEDDED = re.compile(
+    SCHEME + r"""[^\s"'()<>]*|(?<![^\s"'`(,;=>])[\\/]{2}[^\s"'()<>]*""", re.IGNORECASE
 )
+# In a script "// text" is a comment, so "//" counts only right after a quote.
+SCRIPT_EMBEDDED = re.compile(
+    SCHEME + r"""[^\s"'`()<>]*|(?<=["'`])(?:\\?/){2}[^\s"'`()<>]*""", re.IGNORECASE
+)
+SVG_DATA = re.compile(r"""\s*["']?\s*data:image/svg\+xml[;,]""", re.IGNORECASE)
+SVG_NAMESPACE = re.compile(r"""http://www\.w3\.org/(?:2000/svg|1999/xlink)(?=["'\s>%\\]|$)""")
+XML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+# url( with each letter plain or as a CSS escape.
+CSS_URL_NAME = (
+    r"(?:\\?u|\\0{0,4}[57]5\s?)(?:\\?r|\\0{0,4}[57]2\s?)(?:\\?l|\\0{0,4}[46]c\s?)\("
+)
+CSS_TOKEN = re.compile(
+    r"(?P<comment>/\*.*?(?:\*/|\Z))"
+    r"|(?P<name>" + CSS_URL_NAME + r""")(?P<bare>\s*+(?!["'])(?:\\.|[^)\\])*+\)?)"""
+    r"""|(?P<string>"(?:\\.|[^"\\\n])*+"?|'(?:\\.|[^'\\\n])*+'?)""",
+    re.IGNORECASE | re.DOTALL,
+)
+CSS_ESCAPE = re.compile(r"\\(?:([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?|(\r\n|[\n\r\f])|(.))", re.IGNORECASE)
 
 CLEAN_HTML = """<!doctype html>
 <html lang="en">
@@ -48,31 +91,41 @@ CLEAN_CSS = """
 .icon { mask-image: url("data:image/svg+xml,%3Csvg/%3E"); }
 """
 
+CLEAN_SVG = """<svg xmlns="http://www.w3.org/2000/svg">
+<a href="https://github.com/jellysin/plugin-lastfm"><rect width="1" height="1"/></a></svg>
+"""
+
 PLANTED_HTML = """<!doctype html>
 <html lang="en">
 <head>
+  <base href="/docs/">
+  <meta http-equiv="refresh" content="5; url=/elsewhere">
   <link rel="canonical" href="https://jellysin.github.io/plugin-lastfm/">
   <script src="https://cdn.example.invalid/app.js?v=1"></script>
-  <link rel="stylesheet" href="https://cdn.example.invalid/theme.css?v=1">
-  <link rel="preload" href="https://cdn.example.invalid/font.woff2" as="font">
-  <link rel="preconnect" href="https://fonts.example.invalid">
-  <link rel="dns-prefetch" href="//fonts.example.invalid">
-  <link rel="icon" href="https://cdn.example.invalid/favicon.png">
-  <link rel="modulepreload" href="//cdn.example.invalid/entry.mjs">
+  <script src="data:text/javascript,run()"></script>
+  <script type="module">import "//cdn.example.invalid/entry.mjs";</script>
+  <link rel="alternate stylesheet" href="https://cdn.example.invalid/theme.css?v=1">
+  <style>@import"https://cdn.example.invalid/inline.css";</style>
 </head>
 <body>
   <a href="https://github.com/jellysin/plugin-lastfm">Repository</a>
-  <img src="http://cdn.example.invalid/figure.svg" alt="Figure">
-  <iframe src="//player.example.invalid/embed?clip=1"></iframe>
+  <img src="\\\\cdn.example.invalid/figure.svg" alt="Figure">
+  <img srcset="one.png 1x, //cdn.example.invalid/two.png 2x" alt="Figure">
+  <div data-unknown="ht&#9;tps://cdn.example.invalid/lazy.png"></div>
+  <iframe srcdoc="text"></iframe>
   <pre class="mermaid">flowchart LR; A --&gt; B;</pre>
 </body>
 </html>
 """
 
-PLANTED_CSS = """
-body { background-image: url("http://cdn.example.invalid/bg.png?x=1"); }
-@font-face { src: url(//cdn.example.invalid/inter.woff2); }
-@import "https://cdn.example.invalid/extra.css";
+PLANTED_CSS = r"""
+body { background-image: u\72l(http://cdn.example.invalid/bg.png?x=1); }
+@font-face { src: url("\68ttps://cdn.example.invalid/inter.woff2"); }
+.a { content: "/*"; background: image-set("//cdn.example.invalid/h.avif" 1x); }
+"""
+
+PLANTED_SVG = """<?xml-stylesheet href="https://cdn.example.invalid/figure.css"?>
+<svg xmlns="http://www.w3.org/2000/svg"><use href="https://cdn.example.invalid/icons.svg#a"/></svg>
 """
 
 
@@ -87,115 +140,204 @@ class Finding:
 
 
 EXPECTED_PLANTED = (
-    Finding("assets/site.css", "external css url http://cdn.example.invalid/bg.png?x=1"),
-    Finding("assets/site.css", "external css url //cdn.example.invalid/inter.woff2"),
-    Finding("assets/site.css", "external css @import https://cdn.example.invalid/extra.css"),
+    Finding("assets/figure.svg", "external processing instruction https://cdn.example.invalid/figure.css"),
+    Finding("assets/figure.svg", "external use href https://cdn.example.invalid/icons.svg#a"),
+    Finding("assets/site.css", "external css http://cdn.example.invalid/bg.png?x=1"),
+    Finding("assets/site.css", "external css https://cdn.example.invalid/inter.woff2"),
+    Finding("assets/site.css", "external css //cdn.example.invalid/h.avif"),
+    Finding("index.html", "refused base href /docs/"),
+    Finding("index.html", "refused meta http-equiv 5; url=/elsewhere"),
     Finding("index.html", "external script src https://cdn.example.invalid/app.js?v=1"),
-    Finding("index.html", "external link (stylesheet) href https://cdn.example.invalid/theme.css?v=1"),
-    Finding("index.html", "external link (preload) href https://cdn.example.invalid/font.woff2"),
-    Finding("index.html", "external link (preconnect) href https://fonts.example.invalid"),
-    Finding("index.html", "external link (dns-prefetch) href //fonts.example.invalid"),
-    Finding("index.html", "external link (icon) href https://cdn.example.invalid/favicon.png"),
-    Finding("index.html", "external link (modulepreload) href //cdn.example.invalid/entry.mjs"),
-    Finding("index.html", "external img src http://cdn.example.invalid/figure.svg"),
-    Finding("index.html", "external iframe src //player.example.invalid/embed?clip=1"),
+    Finding("index.html", "refused script src data:text/javascript,run()"),
+    Finding("index.html", "external inline script //cdn.example.invalid/entry.mjs"),
+    Finding("index.html", "external link href https://cdn.example.invalid/theme.css?v=1"),
+    Finding("index.html", "external css https://cdn.example.invalid/inline.css"),
+    Finding("index.html", r"external img src \\cdn.example.invalid/figure.svg"),
+    Finding("index.html", "external img srcset one.png 1x, //cdn.example.invalid/two.png 2x"),
+    Finding("index.html", "external div data-unknown ht tps://cdn.example.invalid/lazy.png"),
+    Finding("index.html", "refused iframe srcdoc text"),
     Finding("index.html", "mermaid class on <pre>"),
 )
 
 
 def is_external_url(value: str) -> bool:
-    """True when a URL targets an HTTP(S) origin or a scheme-relative //host origin."""
-    cleaned = value.strip()
-    if not cleaned:
-        return False
-    try:
-        parsed = urlsplit(cleaned)
-    except ValueError:
-        lowered = cleaned.lower()
-        return lowered.startswith(("http://", "https://", "//"))
-    return parsed.scheme in {"http", "https"} or (not parsed.scheme and bool(parsed.netloc))
+    """True when a browser resolves the address to another host.
+
+    Browsers drop tabs and line breaks and read a backslash as a slash, so both are undone first.
+    """
+    cleaned = IGNORED_IN_URL.sub("", value).replace("\\", "/")
+    return EXTERNAL_START.match(cleaned) is not None
 
 
-def attribute_map(attrs: list[tuple[str, str | None]]) -> dict[str, str]:
-    """Collect lowercased HTML attributes, keeping the first occurrence as browsers do."""
-    mapped: dict[str, str] = {}
-    for name, value in attrs[:MAX_ATTRIBUTES]:
-        key = name.lower()
-        if key not in mapped:
-            mapped[key] = value or ""
-    return mapped
+def shown(value: str) -> str:
+    """One line of at most MAX_DETAIL characters for a finding."""
+    return " ".join(value.split())[:MAX_DETAIL]
+
+
+def embedded_urls(text: str, pattern: re.Pattern[str] = EMBEDDED) -> Iterator[str]:
+    """Yield each external address inside a longer text."""
+    for match in pattern.finditer(text):
+        if is_external_url(match.group()):
+            yield match.group()
+
+
+def without_svg_text(value: str) -> str:
+    """Drop comments and the two SVG namespace names from an inline SVG image; neither loads."""
+    return SVG_NAMESPACE.sub("", XML_COMMENT.sub("", value)) if SVG_DATA.match(value) else value
+
+
+def value_is_external(value: str) -> bool:
+    """True when an attribute value is, or contains, an external address."""
+    cleaned = without_svg_text(value)
+    joined = re.sub(r"[\t\r\n]", "", cleaned)
+    return is_external_url(cleaned) or any(
+        next(embedded_urls(text), None) is not None for text in (cleaned, joined)
+    )
+
+
+def decode_css_escape(match: re.Match[str]) -> str:
+    digits, line_break, literal = match.groups()
+    if digits:
+        code = int(digits, 16)
+        if 0 < code < 0x20:
+            return ""
+        return chr(code) if 0 < code <= 0x10FFFF else "\ufffd"
+    return "" if line_break else literal
+
+
+def plain_css_token(match: re.Match[str]) -> str:
+    """Return a CSS comment as a space and a string or url( ) with its escapes decoded."""
+    if match.group("comment") is not None:
+        return " "
+    if match.group("string") is not None:
+        return without_svg_text(CSS_ESCAPE.sub(decode_css_escape, match.group("string")))
+    return "url(" + without_svg_text(CSS_ESCAPE.sub(decode_css_escape, match.group("bare")))
+
+
+def css_urls(text: str) -> Iterator[str]:
+    """Yield each external address in CSS text outside comments."""
+    pieces: list[str] = []
+    position = 0
+    for match in CSS_TOKEN.finditer(text):
+        pieces.append(CSS_ESCAPE.sub(decode_css_escape, text[position:match.start()]))
+        pieces.append(plain_css_token(match))
+        position = match.end()
+    pieces.append(CSS_ESCAPE.sub(decode_css_escape, text[position:]))
+    yield from embedded_urls("".join(pieces).replace("\t", ""))
 
 
 def scan_css(source: str, text: str) -> list[Finding]:
-    """Return findings for external url(...) and @import targets in CSS text."""
-    found: list[Finding] = []
-    for match in CSS_REFERENCE.finditer(text):
-        url_groups = match.groups()[:3]
-        import_groups = match.groups()[3:]
-        if any(group is not None for group in url_groups):
-            target = next(group for group in url_groups if group is not None).strip()
-            kind = "css url"
-        else:
-            target = next(group for group in import_groups if group is not None).strip()
-            kind = "css @import"
-        if is_external_url(target):
-            found.append(Finding(source, f"external {kind} {target}"))
-    return found
+    """Return a finding for each external address in CSS text."""
+    return [Finding(source, f"external css {shown(url)}") for url in css_urls(text)]
+
+
+def attribute_map(attrs: list[tuple[str, str | None]]) -> dict[str, str]:
+    """Collect lowercased attributes, keeping the first occurrence as browsers do."""
+    mapped: dict[str, str] = {}
+    for name, value in attrs:
+        mapped.setdefault(name.lower(), value or "")
+    return mapped
+
+
+def address_allowed(tag: str, name: str, attributes: dict[str, str]) -> bool:
+    """True where a web address is text or a link a reader follows."""
+    if name in TEXT_ATTRIBUTES or name.startswith(TEXT_PREFIXES):
+        return True
+    if tag in LINK_ELEMENTS:
+        return name in LINK_TARGETS
+    if tag == "link" and name == "href":
+        rels = set(attributes.get("rel", "").lower().split())
+        return bool(rels) and rels <= PASSIVE_RELS
+    return tag == "meta" and name == "content" and "http-equiv" not in attributes
+
+
+def refused_attribute(tag: str, name: str, attributes: dict[str, str]) -> str | None:
+    """Return the value to show when the attribute is refused whatever host it names."""
+    value = attributes[name]
+    if (tag, name) in {("base", "href"), ("iframe", "srcdoc")}:
+        return value
+    if (tag, name) == ("meta", "http-equiv") and value.strip().lower() == "refresh":
+        return attributes.get("content", "")
+    if name in ACTIVE_ATTRIBUTES.get(tag, ()) and ACTIVE_START.match(IGNORED_IN_URL.sub("", value)):
+        return value
+    return None
 
 
 class HTMLScanner(HTMLParser):
-    """Collect external asset references and Mermaid elements from one HTML document."""
+    """Collect the findings of one HTML or SVG document."""
 
     def __init__(self, source: str) -> None:
         super().__init__(convert_charrefs=True)
         self.source = source
         self.findings: list[Finding] = []
-        self._style_chunks: list[str] | None = None
+        self._raw_tag: str | None = None
+        self._raw_chunks: list[str] = []
+
+    def _add(self, detail: str) -> None:
+        self.findings.append(Finding(self.source, detail))
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        lower = tag.lower()
+        name = tag.lower().rpartition(":")[2]
         attributes = attribute_map(attrs)
-        classes = {token.lower() for token in attributes.get("class", "").split()}
-        if "mermaid" in classes:
-            self.findings.append(Finding(self.source, f"mermaid class on <{lower}>"))
-        self._check_element_url(lower, attributes)
-        inline_style = attributes.get("style", "")
-        if inline_style:
-            self.findings.extend(scan_css(self.source, inline_style))
-        if lower == "style":
-            self._style_chunks = []
+        if "mermaid" in attributes.get("class", "").lower().split():
+            self._add(f"mermaid class on <{name}>")
+        refresh = attributes.get("http-equiv", "").strip().lower() == "refresh"
+        for attribute in attributes:
+            if not (refresh and attribute == "content"):
+                self._check_attribute(name, attribute, attributes)
+        if name in {"script", "style"}:
+            self._finish_raw()
+            self._raw_tag = name
 
-    def _check_element_url(self, tag: str, attributes: dict[str, str]) -> None:
-        if tag in {"script", "img", "iframe"}:
-            target = attributes.get("src", "").strip()
-            if is_external_url(target):
-                self.findings.append(Finding(self.source, f"external {tag} src {target}"))
-            return
-        if tag == "link":
-            rels = sorted({token.lower() for token in attributes.get("rel", "").split()} & LINK_RELS)
-            target = attributes.get("href", "").strip()
-            if rels and is_external_url(target):
-                self.findings.append(Finding(self.source, f"external link ({'/'.join(rels)}) href {target}"))
+    def _check_attribute(self, tag: str, name: str, attributes: dict[str, str]) -> None:
+        refused = refused_attribute(tag, name, attributes)
+        if refused is not None:
+            self._add(f"refused {tag} {name} {shown(refused)}")
+        elif name == "style":
+            for url in css_urls(attributes[name]):
+                self._add(f"external {tag} style {shown(url)}")
+        elif not address_allowed(tag, name, attributes) and value_is_external(attributes[name]):
+            self._add(f"external {tag} {name} {shown(attributes[name])}")
 
     def handle_data(self, data: str) -> None:
-        if self._style_chunks is not None:
-            self._style_chunks.append(data)
+        if self._raw_tag is not None:
+            self._raw_chunks.append(data)
+
+    def handle_pi(self, data: str) -> None:
+        for url in embedded_urls(data):
+            self._add(f"external processing instruction {shown(url)}")
+
+    def handle_decl(self, decl: str) -> None:
+        if "<!entity" in decl.lower():
+            self._add("refused entity declaration")
+
+    def unknown_decl(self, data: str) -> None:
+        self.handle_data(data)
 
     def handle_endtag(self, tag: str) -> None:
-        if tag.lower() == "style" and self._style_chunks is not None:
-            self.findings.extend(scan_css(self.source, "".join(self._style_chunks)))
-            self._style_chunks = None
+        if tag.lower().rpartition(":")[2] == self._raw_tag:
+            self._finish_raw()
+
+    def _finish_raw(self) -> None:
+        text = "".join(self._raw_chunks)
+        if self.source.lower().endswith((".svg", ".xhtml", ".xht")):
+            text = html.unescape(text)
+        if self._raw_tag == "style":
+            self.findings.extend(scan_css(self.source, text))
+        elif self._raw_tag == "script":
+            for url in embedded_urls(text, SCRIPT_EMBEDDED):
+                self._add(f"external inline script {shown(url)}")
+        self._raw_tag = None
+        self._raw_chunks = []
 
     def finish(self) -> list[Finding]:
         self.close()
-        if self._style_chunks is not None:
-            self.findings.extend(scan_css(self.source, "".join(self._style_chunks)))
-            self._style_chunks = None
+        self._finish_raw()
         return self.findings
 
 
 def scan_html(source: str, text: str) -> list[Finding]:
-    """Parse one HTML document and return its external asset and Mermaid findings."""
+    """Return the findings of one HTML or SVG document."""
     scanner = HTMLScanner(source)
     scanner.feed(text)
     return scanner.finish()
@@ -205,11 +347,14 @@ def read_text(path: Path) -> str:
     """Read a site file as UTF-8 within MAX_FILE_BYTES."""
     if path.stat().st_size > MAX_FILE_BYTES:
         raise SiteCheckError(f"{path.name} exceeds {MAX_FILE_BYTES} bytes")
-    return path.read_text(encoding="utf-8")
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise SiteCheckError(f"{path.name} is not UTF-8 text") from error
 
 
 def site_files(root: Path) -> list[Path]:
-    """List every .html and .css file under root; fail on missing, symlinked or empty trees."""
+    """List the files to read under root; refuse links and a directory without index.html."""
     root = Path(root)
     if root.is_symlink() or not root.exists() or not root.is_dir():
         raise SiteCheckError(f"{root} is not a readable directory")
@@ -232,13 +377,13 @@ def site_files(root: Path) -> list[Path]:
                 found.append(candidate)
                 if len(found) > MAX_FILES:
                     raise SiteCheckError("site directory exceeds the file limit")
-    if not found:
-        raise SiteCheckError(f"{root} contains no .html or .css files")
+    if root / "index.html" not in found:
+        raise SiteCheckError(f"{root} has no index.html")
     return sorted(found, key=lambda item: item.relative_to(root).as_posix())
 
 
 def check_site(root: Path) -> tuple[list[Finding], int]:
-    """Scan every .html and .css file under root and return (findings, checked_file_count)."""
+    """Scan the site under root and return (findings, checked_file_count)."""
     root = Path(root)
     files = site_files(root)
     found: list[Finding] = []
@@ -252,11 +397,12 @@ def check_site(root: Path) -> tuple[list[Finding], int]:
     return found, len(files)
 
 
-def _write_site(directory: Path, html_text: str, css_text: str) -> Path:
+def _write_site(directory: Path, html_text: str, css_text: str, svg_text: str) -> Path:
     assets = directory / "assets"
     assets.mkdir(parents=True)
     (directory / "index.html").write_text(html_text, encoding="utf-8")
     (assets / "site.css").write_text(css_text, encoding="utf-8")
+    (assets / "figure.svg").write_text(svg_text, encoding="utf-8")
     return directory
 
 
@@ -264,11 +410,15 @@ def self_test() -> None:
     """Prove the check against one planted case of each kind and a clean page."""
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
-        clean_found, clean_count = check_site(_write_site(base / "clean", CLEAN_HTML, CLEAN_CSS))
-        if clean_count != 2 or clean_found:
+        clean_found, clean_count = check_site(
+            _write_site(base / "clean", CLEAN_HTML, CLEAN_CSS, CLEAN_SVG)
+        )
+        if clean_count != 3 or clean_found:
             raise SiteCheckError(f"self-test: clean site reported {clean_found}")
-        planted_found, planted_count = check_site(_write_site(base / "planted", PLANTED_HTML, PLANTED_CSS))
-        if planted_count != 2 or tuple(planted_found) != EXPECTED_PLANTED:
+        planted_found, planted_count = check_site(
+            _write_site(base / "planted", PLANTED_HTML, PLANTED_CSS, PLANTED_SVG)
+        )
+        if planted_count != 3 or tuple(planted_found) != EXPECTED_PLANTED:
             raise SiteCheckError(f"self-test: planted findings {planted_found} != {list(EXPECTED_PLANTED)}")
         empty = base / "empty"
         empty.mkdir()
@@ -295,14 +445,14 @@ def main(arguments: list[str] | None = None) -> int:
         if options.site_dir is None:
             raise SiteCheckError("missing site directory")
         found, checked = check_site(options.site_dir)
-    except (SiteCheckError, OSError, UnicodeDecodeError) as error:
+    except (SiteCheckError, OSError) as error:
         print(f"Site check failed: {error}", file=sys.stderr)
         return 2
     for finding in found:
         print(f"{finding.file}: {finding.detail}", file=sys.stderr)
     if found:
         return 1
-    print(f"Site check: {checked} file(s) carry no external asset or Mermaid element")
+    print(f"Site check: {checked} file(s) load nothing from another host")
     return 0
 
 

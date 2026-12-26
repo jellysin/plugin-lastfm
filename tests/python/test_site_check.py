@@ -1,4 +1,4 @@
-"""Built site HTML and CSS carry no external scripts, styles, fonts, images, frames or Mermaid blocks."""
+"""Built site HTML, CSS and SVG carry no external loads, unsafe tags or Mermaid."""
 
 from pathlib import Path
 import tempfile
@@ -8,7 +8,6 @@ from unittest.mock import patch
 import console
 import tools.site_check as site_check
 from tools.site_check import (
-    EXPECTED_PLANTED,
     Finding,
     SiteCheckError,
     check_site,
@@ -18,27 +17,456 @@ from tools.site_check import (
     scan_html,
 )
 
+ROOT = Path(__file__).resolve().parents[2]
+
+PLANTED_HTML_CASES = (
+    (
+        "base-href",
+        '<base href="https://cdn.example.invalid/">',
+        Finding("index.html", "refused base href https://cdn.example.invalid/"),
+    ),
+    (
+        "base-local",
+        '<base href="/docs/">',
+        Finding("index.html", "refused base href /docs/"),
+    ),
+    (
+        "script-backslash",
+        r'<script src="\\evil.example.invalid/a.js"></script>',
+        Finding("index.html", r"external script src \\evil.example.invalid/a.js"),
+    ),
+    (
+        "svg-script-href",
+        '<svg><script href="https://cdn.example.invalid/svg.js">',
+        Finding("index.html", "external script href https://cdn.example.invalid/svg.js"),
+    ),
+    (
+        "iframe-srcdoc",
+        '<iframe srcdoc="&lt;script src=https://cdn.example.invalid/a.js&gt;"></iframe>',
+        Finding(
+            "index.html",
+            "refused iframe srcdoc <script src=https://cdn.example.invalid/a.js>",
+        ),
+    ),
+    (
+        "inline-module-https",
+        '<script type="module">import "https://cdn.example.invalid/mod.mjs";</script>',
+        Finding(
+            "index.html",
+            "external inline script https://cdn.example.invalid/mod.mjs",
+        ),
+    ),
+    (
+        "inline-module-slashes",
+        '<script type="module">import "//cdn.example.invalid/mod.mjs";</script>',
+        Finding("index.html", "external inline script //cdn.example.invalid/mod.mjs"),
+    ),
+    (
+        "inline-json-config",
+        '<script type="application/json">{"api":"https://cdn.example.invalid/v1"}</script>',
+        Finding("index.html", "external inline script https://cdn.example.invalid/v1"),
+    ),
+    (
+        "srcset-second-candidate",
+        '<img srcset="assets/one.png 1x, //cdn.example.invalid/two.png 2x" alt="x">',
+        Finding(
+            "index.html",
+            "external img srcset assets/one.png 1x, //cdn.example.invalid/two.png 2x",
+        ),
+    ),
+    (
+        "link-imagesrcset-second",
+        '<link rel="preload" as="image" '
+        'imagesrcset="a.png 1x, //cdn.example.invalid/b.png 2x">',
+        Finding(
+            "index.html",
+            "external link imagesrcset a.png 1x, //cdn.example.invalid/b.png 2x",
+        ),
+    ),
+    (
+        "source-src",
+        '<video><source src="https://cdn.example.invalid/clip.mp4"></video>',
+        Finding("index.html", "external source src https://cdn.example.invalid/clip.mp4"),
+    ),
+    (
+        "video-poster",
+        '<video poster="https://cdn.example.invalid/poster.jpg"></video>',
+        Finding(
+            "index.html",
+            "external video poster https://cdn.example.invalid/poster.jpg",
+        ),
+    ),
+    (
+        "object-data",
+        '<object data="https://cdn.example.invalid/doc.pdf"></object>',
+        Finding("index.html", "external object data https://cdn.example.invalid/doc.pdf"),
+    ),
+    (
+        "embed-src",
+        '<embed src="https://cdn.example.invalid/widget.swf">',
+        Finding(
+            "index.html",
+            "external embed src https://cdn.example.invalid/widget.swf",
+        ),
+    ),
+    (
+        "svg-image-href",
+        '<svg><image href="https://cdn.example.invalid/pic.png"/></svg>',
+        Finding("index.html", "external image href https://cdn.example.invalid/pic.png"),
+    ),
+    (
+        "svg-image-xlink-href",
+        '<svg xmlns:xlink="http://www.w3.org/1999/xlink">'
+        '<image xlink:href="https://cdn.example.invalid/pic.png"/></svg>',
+        Finding(
+            "index.html",
+            "external image xlink:href https://cdn.example.invalid/pic.png",
+        ),
+    ),
+    (
+        "svg-use-href",
+        '<svg><use href="https://cdn.example.invalid/icons.svg#play"/></svg>',
+        Finding(
+            "index.html",
+            "external use href https://cdn.example.invalid/icons.svg#play",
+        ),
+    ),
+    (
+        "input-type-image",
+        '<input type="image" src="https://cdn.example.invalid/go.png" alt="Go">',
+        Finding("index.html", "external input src https://cdn.example.invalid/go.png"),
+    ),
+    (
+        "link-prefetch",
+        '<link rel="prefetch" href="https://cdn.example.invalid/next.js">',
+        Finding("index.html", "external link href https://cdn.example.invalid/next.js"),
+    ),
+    (
+        "link-apple-touch-icon",
+        '<link rel="apple-touch-icon" href="https://cdn.example.invalid/touch.png">',
+        Finding("index.html", "external link href https://cdn.example.invalid/touch.png"),
+    ),
+    (
+        "link-mixed-rel",
+        '<link rel="alternate stylesheet" href="https://cdn.example.invalid/alt.css">',
+        Finding("index.html", "external link href https://cdn.example.invalid/alt.css"),
+    ),
+    (
+        "link-empty-rel",
+        '<link href="https://cdn.example.invalid/untyped">',
+        Finding("index.html", "external link href https://cdn.example.invalid/untyped"),
+    ),
+    (
+        "meta-refresh",
+        '<meta http-equiv="refresh" content="0; url=https://cdn.example.invalid/">',
+        Finding(
+            "index.html",
+            "refused meta http-equiv 0; url=https://cdn.example.invalid/",
+        ),
+    ),
+    (
+        "meta-refresh-local",
+        '<meta http-equiv="REFRESH" content="5; url=/local">',
+        Finding("index.html", "refused meta http-equiv 5; url=/local"),
+    ),
+    (
+        "meta-http-equiv-external",
+        '<meta http-equiv="default-style" content="https://cdn.example.invalid/a.css">',
+        Finding(
+            "index.html",
+            "external meta content https://cdn.example.invalid/a.css",
+        ),
+    ),
+    (
+        "scheme-with-tab",
+        '<img src="ht&#9;tps://cdn.example.invalid/tab.png" alt="x">',
+        Finding("index.html", "external img src ht tps://cdn.example.invalid/tab.png"),
+    ),
+    (
+        "scheme-with-newline",
+        '<img src="ht&#10;tps://cdn.example.invalid/nl.png" alt="x">',
+        Finding("index.html", "external img src ht tps://cdn.example.invalid/nl.png"),
+    ),
+    (
+        "uppercase-scheme",
+        '<script src="HTTPS://CDN.EXAMPLE.INVALID/APP.JS"></script>',
+        Finding("index.html", "external script src HTTPS://CDN.EXAMPLE.INVALID/APP.JS"),
+    ),
+    (
+        "unknown-data-src",
+        '<div data-src="https://cdn.example.invalid/lazy.png"></div>',
+        Finding(
+            "index.html",
+            "external div data-src https://cdn.example.invalid/lazy.png",
+        ),
+    ),
+    (
+        "svg-namespaced-script",
+        '<svg:script href="https://cdn.example.invalid/ns.js"></svg:script>',
+        Finding("index.html", "external script href https://cdn.example.invalid/ns.js"),
+    ),
+    (
+        "event-attribute-import",
+        """<body onload="import('https://cdn.example.invalid/on.mjs')">""",
+        Finding("index.html", "external body onload import('https://cdn.example.invalid/on.mjs')"),
+    ),
+    (
+        "link-passive-rel-in-srcset",
+        '<link rel="canonical" imagesrcset="https://cdn.example.invalid/c.png 1x">',
+        Finding("index.html", "external link imagesrcset https://cdn.example.invalid/c.png 1x"),
+    ),
+    (
+        "anchor-ping",
+        '<a href="https://github.com/jellysin/plugin-lastfm" '
+        'ping="https://tracker.example.invalid/hit">Repo</a>',
+        Finding("index.html", "external a ping https://tracker.example.invalid/hit"),
+    ),
+    (
+        "form-action-ws",
+        '<form action="wss://live.example.invalid/socket"></form>',
+        Finding("index.html", "external form action wss://live.example.invalid/socket"),
+    ),
+    (
+        "button-formaction-ftp",
+        '<button formaction="ftp://files.example.invalid/upload">Send</button>',
+        Finding(
+            "index.html",
+            "external button formaction ftp://files.example.invalid/upload",
+        ),
+    ),
+    (
+        "audio-track",
+        '<audio src="ws://audio.example.invalid/stream"></audio>',
+        Finding("index.html", "external audio src ws://audio.example.invalid/stream"),
+    ),
+    (
+        "track-src",
+        '<video><track src="https://cdn.example.invalid/subs.vtt"></video>',
+        Finding("index.html", "external track src https://cdn.example.invalid/subs.vtt"),
+    ),
+    (
+        "body-background",
+        '<body background="https://cdn.example.invalid/tile.png"></body>',
+        Finding(
+            "index.html",
+            "external body background https://cdn.example.invalid/tile.png",
+        ),
+    ),
+    (
+        "html-manifest",
+        '<html manifest="https://cdn.example.invalid/app.appcache"></html>',
+        Finding(
+            "index.html",
+            "external html manifest https://cdn.example.invalid/app.appcache",
+        ),
+    ),
+    (
+        "data-script",
+        '<script src="data:text/javascript,alert(1)"></script>',
+        Finding("index.html", "refused script src data:text/javascript,alert(1)"),
+    ),
+    (
+        "data-iframe",
+        '<iframe src="data:text/html,<h1>hi</h1>"></iframe>',
+        Finding("index.html", "refused iframe src data:text/html,<h1>hi</h1>"),
+    ),
+    (
+        "data-object",
+        '<object data="data:text/html,<h1>hi</h1>"></object>',
+        Finding("index.html", "refused object data data:text/html,<h1>hi</h1>"),
+    ),
+    (
+        "data-embed",
+        '<embed src="data:text/html,<h1>hi</h1>">',
+        Finding("index.html", "refused embed src data:text/html,<h1>hi</h1>"),
+    ),
+    (
+        "data-link-stylesheet",
+        '<link rel="stylesheet" href="data:text/css,body{}">',
+        Finding("index.html", "refused link href data:text/css,body{}"),
+    ),
+    (
+        "existing-script-src",
+        '<script src="https://cdn.example.invalid/a.js?x=1&amp;y=2"></script>',
+        Finding("index.html", "external script src https://cdn.example.invalid/a.js?x=1&y=2"),
+    ),
+    (
+        "existing-link-stylesheet",
+        '<link rel="stylesheet" href="https://cdn.example.invalid/a.css?v=2">',
+        Finding("index.html", "external link href https://cdn.example.invalid/a.css?v=2"),
+    ),
+    (
+        "existing-link-preload",
+        '<link rel="preload" href="http://cdn.example.invalid/a.woff2" as="font">',
+        Finding("index.html", "external link href http://cdn.example.invalid/a.woff2"),
+    ),
+    (
+        "existing-link-preconnect",
+        '<link rel="preconnect" href="https://fonts.example.invalid">',
+        Finding("index.html", "external link href https://fonts.example.invalid"),
+    ),
+    (
+        "existing-link-dns-prefetch",
+        '<link rel="dns-prefetch" href="//fonts.example.invalid">',
+        Finding("index.html", "external link href //fonts.example.invalid"),
+    ),
+    (
+        "existing-link-shortcut-icon",
+        '<link rel="shortcut icon" href="https://cdn.example.invalid/icon.png">',
+        Finding("index.html", "external link href https://cdn.example.invalid/icon.png"),
+    ),
+    (
+        "existing-link-modulepreload",
+        '<link rel="modulepreload" href="//cdn.example.invalid/mod.js">',
+        Finding("index.html", "external link href //cdn.example.invalid/mod.js"),
+    ),
+    (
+        "existing-inline-style-tag",
+        '<style>@import "//cdn.example.invalid/inline.css";</style>',
+        Finding("index.html", "external css //cdn.example.invalid/inline.css"),
+    ),
+    (
+        "existing-img-src",
+        '<img src="https://cdn.example.invalid/pic.png?size=large" alt="x">',
+        Finding(
+            "index.html",
+            "external img src https://cdn.example.invalid/pic.png?size=large",
+        ),
+    ),
+    (
+        "existing-iframe-src",
+        '<iframe src="http://player.example.invalid/frame?id=7"></iframe>',
+        Finding("index.html", "external iframe src http://player.example.invalid/frame?id=7"),
+    ),
+    (
+        "existing-mermaid-class",
+        '<pre class="mermaid">flowchart LR; A --&gt; B;</pre>',
+        Finding("index.html", "mermaid class on <pre>"),
+    ),
+    (
+        "existing-style-attribute",
+        '<div style="background: url(https://cdn.example.invalid/bg.svg)">A</div>',
+        Finding("index.html", "external div style https://cdn.example.invalid/bg.svg"),
+    ),
+)
+
+PLANTED_CSS_CASES = (
+    (
+        "import-without-space",
+        '@import"https://cdn.example.invalid/no-space.css";',
+        Finding("site.css", "external css https://cdn.example.invalid/no-space.css"),
+    ),
+    (
+        "import-with-comment",
+        '@import/**/"https://cdn.example.invalid/comment.css";',
+        Finding("site.css", "external css https://cdn.example.invalid/comment.css"),
+    ),
+    (
+        "escaped-url-function",
+        r".a { background: u\72l(https://cdn.example.invalid/escaped-fn.png); }",
+        Finding("site.css", "external css https://cdn.example.invalid/escaped-fn.png"),
+    ),
+    (
+        "escaped-scheme-in-string",
+        r'.a { background: url("\68ttps://cdn.example.invalid/escaped.png"); }',
+        Finding("site.css", "external css https://cdn.example.invalid/escaped.png"),
+    ),
+    (
+        "escaped-fake-comment",
+        r"\2f\2a https://cdn.example.invalid/not-a-comment.css \2a\2f",
+        Finding(
+            "site.css",
+            "external css https://cdn.example.invalid/not-a-comment.css",
+        ),
+    ),
+    (
+        "comment-marker-inside-string",
+        'a { content: "/*"; background: url("https://cdn.example.invalid/live.png"); '
+        'b: "*/"; }',
+        Finding("site.css", "external css https://cdn.example.invalid/live.png"),
+    ),
+    (
+        "image-set",
+        '.hero { background-image: image-set("https://cdn.example.invalid/h.avif" 1x); }',
+        Finding("site.css", "external css https://cdn.example.invalid/h.avif"),
+    ),
+    (
+        "svg-ns-outside-data-uri",
+        '.bad { background: url("http://www.w3.org/2000/svg"); }',
+        Finding("site.css", "external css http://www.w3.org/2000/svg"),
+    ),
+    (
+        "svg-ns-with-path-inside-data-uri",
+        '.bad { background: url("data:image/svg+xml,'
+        '<svg xmlns=\'http://www.w3.org/2000/svg/track\'/>"); }',
+        Finding("site.css", "external css http://www.w3.org/2000/svg/track"),
+    ),
+    (
+        "after-comment-inside-data-uri",
+        '.bad { background: url("data:image/svg+xml,'
+        "<svg><!-- a --><image href='https://cdn.example.invalid/in.png'/><!-- b --></svg>\"); }",
+        Finding("site.css", "external css https://cdn.example.invalid/in.png"),
+    ),
+    (
+        "comment-marker-inside-bare-url",
+        ".a { background: url(x/*y.png); } .b { background: url(https://cdn.example.invalid/b.png); } /* z */",
+        Finding("site.css", "external css https://cdn.example.invalid/b.png"),
+    ),
+    (
+        "line-break-escape-inside-scheme",
+        '.a { background: url("ht\\a tps://cdn.example.invalid/nl.png"); }',
+        Finding("site.css", "external css https://cdn.example.invalid/nl.png"),
+    ),
+    (
+        "existing-import-double-quote",
+        '@import "https://cdn.example.invalid/one.css?raw=1";',
+        Finding("site.css", "external css https://cdn.example.invalid/one.css?raw=1"),
+    ),
+    (
+        "existing-import-uppercase",
+        "@IMPORT '//cdn.example.invalid/two.css';",
+        Finding("site.css", "external css //cdn.example.invalid/two.css"),
+    ),
+    (
+        "existing-import-url",
+        '@import url("https://cdn.example.invalid/three.css");',
+        Finding("site.css", "external css https://cdn.example.invalid/three.css"),
+    ),
+    (
+        "existing-background-url",
+        "a { background: url( http://cdn.example.invalid/four.png?w=800 ); }",
+        Finding("site.css", "external css http://cdn.example.invalid/four.png?w=800"),
+    ),
+)
+
 
 def run(arguments):
     return console.run(main, arguments)
 
 
 class UrlClassificationTests(unittest.TestCase):
-    def test_external_http_https_and_protocol_relative_urls_are_flagged(self):
+    def test_external_schemes_backslashes_controls_and_slashes_are_flagged(self):
         flagged = (
             "http://cdn.example.invalid/app.js",
             "https://cdn.example.invalid/app.js?version=1&mode=full#hash",
             "HTTP://CDN.EXAMPLE.INVALID/STYLE.CSS",
             "HTTPS://fonts.example.invalid/css2?family=Inter:wght@400;600&display=swap",
+            "ws://live.example.invalid/events",
+            "WSS://live.example.invalid/events",
+            "ftp://files.example.invalid/archive.tar.gz",
             "//cdn.example.invalid/module.mjs",
+            "///triple-slash.example.invalid/local.js",
+            r"\\evil.example.invalid/a.js",
             "  //fonts.example.invalid/inter.woff2?subset=latin  ",
+            "ht\ttp\ns://cdn.example.invalid/obfuscated.js",
+            "h t t p : / / cdn.example.invalid/spaced.js",
             "https://[malformed-ipv6/script.js",
         )
         for target in flagged:
             with self.subTest(target=target):
                 self.assertTrue(is_external_url(target))
 
-    def test_local_paths_fragments_and_data_uris_pass(self):
+    def test_local_paths_fragments_svg_data_uris_and_mailto_pass(self):
         allowed = (
             "",
             "   ",
@@ -46,12 +474,12 @@ class UrlClassificationTests(unittest.TestCase):
             "/assets/stylesheets/main.css",
             "../assets/how-it-works.light.svg#only-light",
             "./guide/index.html?search=scrobble",
-            "///triple-slash/local.js",
             "#scrobbling",
             "?page=2",
             "assets/chunk-[hash].js",
             "data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'/%3E",
             "mailto:maintainer@example.invalid",
+            "myhttp:custom-local-token",
         )
         for target in allowed:
             with self.subTest(target=target):
@@ -59,90 +487,106 @@ class UrlClassificationTests(unittest.TestCase):
 
 
 class HtmlAndCssScanTests(unittest.TestCase):
-    def test_reports_each_external_html_element_and_mermaid_class(self):
-        html = """<!doctype html>
-        <html>
-        <head>
-          <script src="https://cdn.example.invalid/a.js?x=1&amp;y=2"></script>
-          <link rel="stylesheet" href="https://cdn.example.invalid/a.css?v=2">
-          <link rel="preload" href="http://cdn.example.invalid/a.woff2" as="font">
-          <link rel="preconnect" href="https://fonts.example.invalid">
-          <link rel="dns-prefetch" href="//fonts.example.invalid">
-          <link rel="shortcut icon" href="https://cdn.example.invalid/icon.png">
-          <link rel="modulepreload" href="//cdn.example.invalid/mod.js">
-          <style>@import "//cdn.example.invalid/inline.css";</style>
-        </head>
-        <body>
-          <img src="https://cdn.example.invalid/pic.png?size=large" alt="x">
-          <iframe src="http://player.example.invalid/frame?id=7"></iframe>
-          <div class="diagram mermaid" style="background: url(https://cdn.example.invalid/bg.svg)">A</div>
-        </body>
-        </html>
-        """
-        expected = [
-            Finding("page.html", "external script src https://cdn.example.invalid/a.js?x=1&y=2"),
-            Finding("page.html", "external link (stylesheet) href https://cdn.example.invalid/a.css?v=2"),
-            Finding("page.html", "external link (preload) href http://cdn.example.invalid/a.woff2"),
-            Finding("page.html", "external link (preconnect) href https://fonts.example.invalid"),
-            Finding("page.html", "external link (dns-prefetch) href //fonts.example.invalid"),
-            Finding("page.html", "external link (icon) href https://cdn.example.invalid/icon.png"),
-            Finding("page.html", "external link (modulepreload) href //cdn.example.invalid/mod.js"),
-            Finding("page.html", "external css @import //cdn.example.invalid/inline.css"),
-            Finding("page.html", "external img src https://cdn.example.invalid/pic.png?size=large"),
-            Finding("page.html", "external iframe src http://player.example.invalid/frame?id=7"),
-            Finding("page.html", "mermaid class on <div>"),
-            Finding("page.html", "external css url https://cdn.example.invalid/bg.svg"),
-        ]
-        self.assertEqual(expected, scan_html("page.html", html))
+    def test_each_planted_html_case_produces_its_expected_finding(self):
+        for label, snippet, expected in PLANTED_HTML_CASES:
+            with self.subTest(case=label):
+                self.assertEqual([expected], scan_html("index.html", snippet))
 
-    def test_allows_canonical_link_anchor_href_local_assets_and_code_prose(self):
+    def test_each_planted_css_case_produces_its_expected_finding(self):
+        for label, css, expected in PLANTED_CSS_CASES:
+            with self.subTest(case=label):
+                self.assertEqual([expected], scan_css("site.css", css))
+
+    def test_allows_clean_html_links_meta_allowed_attrs_and_material_scripts(self):
         html = """<!doctype html>
-        <html>
+        <html lang="en">
         <head>
           <link rel="canonical" href="https://jellysin.github.io/plugin-lastfm/guide/">
+          <link rel="alternate" href="https://jellysin.github.io/plugin-lastfm/feed.xml">
           <link rel="next" href="https://jellysin.github.io/plugin-lastfm/status/">
+          <link rel="prev" href="https://jellysin.github.io/plugin-lastfm/">
+          <link rel="license" href="https://jellysin.github.io/plugin-lastfm/license/">
+          <link rel="author" href="https://github.com/jellysin">
+          <link rel="edit" href="https://github.com/jellysin/plugin-lastfm/edit/main/docs/">
+          <meta property="og:url" content="https://jellysin.github.io/plugin-lastfm/">
+          <meta property="og:image" content="https://jellysin.github.io/plugin-lastfm/b.png">
           <link rel="stylesheet" href="../assets/stylesheets/main.css">
           <link rel="icon" href="/assets/images/favicon.png">
           <script src="../assets/javascripts/bundle.js"></script>
-          <script>const note = "url(https://cdn.example.invalid/not-css)";</script>
+          <script>__md_scope=new URL("../..",location)</script>
+          <script id="__config" type="application/json">
+            {"base": "../..", "search": "../../assets/javascripts/workers/search.min.js"}
+          </script>
+          <style>/* https://github.com/rsms/inter */ body { widows: 3; }</style>
         </head>
         <body>
           <a href="https://github.com/jellysin/plugin-lastfm/releases">Releases</a>
-          <img src="../assets/how-it-works.dark.svg#only-dark" alt="Flow">
+          <map name="nav"><area href="https://github.com/jellysin" alt="Org"></map>
+          <img src="../assets/how-it-works.dark.svg#only-dark"
+               alt="https://example.invalid/alt"
+               title="https://example.invalid/title">
+          <img src="data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'/%3E"
+               alt="Inline SVG">
+          <button aria-label="https://example.invalid/aria"
+                  aria-describedby="https://example.invalid/desc"
+                  data-clipboard-text="curl https://example.invalid/install.sh">Copy</button>
+          <input value="https://example.invalid/val"
+                 placeholder="https://example.invalid/ph">
+          <svg xmlns="http://www.w3.org/2000/svg"
+               xmlns:xlink="http://www.w3.org/1999/xlink">
+            <a href="https://github.com/jellysin/plugin-lastfm"><text y="12">Repo</text></a>
+          </svg>
+          <div style="/* https://example.invalid/in-comment */ color: inherit"></div>
           <iframe src="../local/embed.html"></iframe>
-          <p class="mermaid-note"><code>background: url(https://cdn.example.invalid/example.png)</code></p>
+          <p class="mermaid-note"><code>url(https://cdn.example.invalid/example.png)</code></p>
         </body>
         </html>
         """
         self.assertEqual([], scan_html("guide/index.html", html))
 
-    def test_duplicate_attribute_keeps_first_browser_value(self):
-        html = '<script src="https://cdn.example.invalid/first.js" src="assets/second.js"></script>'
-        self.assertEqual(
-            [Finding("index.html", "external script src https://cdn.example.invalid/first.js")],
-            scan_html("index.html", html),
-        )
-
-    def test_css_regex_handles_quotes_unquoted_imports_and_empty_values(self):
+    def test_allows_clean_css_comments_local_urls_and_svg_data_namespace(self):
         css = "\n".join([
-            '@import "https://cdn.example.invalid/one.css?raw=1";',
-            "@IMPORT '//cdn.example.invalid/two.css';",
-            '@import url("https://cdn.example.invalid/three.css");',
-            "a { background: url( http://cdn.example.invalid/four.png?w=800 ); }",
-            "b { background: url('../local/five.png'); }",
+            "/* Licence: https://scripts.sil.org/OFL and //cdn.example.invalid */",
+            "/* Escaped end inside comment: \\2a/ https://cdn.example.invalid */",
+            "b { background: url('../local/five.png'); widows: 3; }",
             'c { background: url(""); }',
             "d { background: url(''); }",
             "e { background: url(); }",
             '@import "";',
             "@import '';",
+            ".icon { mask-image: url('data:image/svg+xml;charset=utf-8,"
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>\'); }',
+            ".note { mask-image: url('data:image/svg+xml;charset=utf-8,"
+            '<svg xmlns="http://www.w3.org/2000/svg"><!--! https://example.invalid/licence --></svg>\'); }',
         ])
-        expected = [
-            Finding("site.css", "external css @import https://cdn.example.invalid/one.css?raw=1"),
-            Finding("site.css", "external css @import //cdn.example.invalid/two.css"),
-            Finding("site.css", "external css url https://cdn.example.invalid/three.css"),
-            Finding("site.css", "external css url http://cdn.example.invalid/four.png?w=800"),
-        ]
-        self.assertEqual(expected, scan_css("site.css", css))
+        self.assertEqual([], scan_css("site.css", css))
+
+    def test_duplicate_attribute_keeps_first_browser_value_and_checks_past_256(self):
+        first = '<script src="https://cdn.example.invalid/first.js" src="assets/s.js"></script>'
+        self.assertEqual(
+            [Finding("index.html", "external script src https://cdn.example.invalid/first.js")],
+            scan_html("index.html", first),
+        )
+        padding = " ".join(f'data-pad-{index}="ok"' for index in range(260))
+        many = f'<img {padding} src="https://cdn.example.invalid/late.png">'
+        self.assertEqual(
+            [Finding("index.html", "external img src https://cdn.example.invalid/late.png")],
+            scan_html("index.html", many),
+        )
+
+    def test_finding_truncates_long_value_at_120_characters(self):
+        long_url = "https://cdn.example.invalid/" + ("a" * 140)
+        self.assertEqual(
+            [Finding("index.html", f"external img src {long_url[:120]}")],
+            scan_html("index.html", f'<img src="{long_url}">'),
+        )
+
+    def test_repository_docs_stylesheet_and_svg_assets_are_clean(self):
+        css_path = ROOT / "docs" / "stylesheets" / "site.css"
+        self.assertEqual([], scan_css("stylesheets/site.css", css_path.read_text("utf-8")))
+        for svg_path in sorted((ROOT / "docs" / "assets").glob("*.svg")):
+            rel = svg_path.relative_to(ROOT / "docs").as_posix()
+            self.assertEqual([], scan_html(rel, svg_path.read_text("utf-8")))
 
 
 class DirectoryAndCliTests(unittest.TestCase):
@@ -151,20 +595,51 @@ class DirectoryAndCliTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
 
-    def test_clean_directory_exits_zero(self):
+    def test_clean_directory_with_html_htm_css_and_svg_exits_zero(self):
         site = self.root / "site"
         (site / "assets").mkdir(parents=True)
         (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
+        (site / "legacy.htm").write_text("<!doctype html><title>ok</title>", encoding="utf-8")
         (site / "assets" / "site.css").write_text(site_check.CLEAN_CSS, encoding="utf-8")
+        (site / "assets" / "icon.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg">'
+            '<a href="https://github.com/jellysin/plugin-lastfm"><rect width="1" height="1"/></a>'
+            "</svg>",
+            encoding="utf-8",
+        )
         code, output, errors = run([str(site)])
         self.assertEqual(0, code)
         self.assertEqual("", errors)
-        self.assertIn("2 file(s)", output)
+        self.assertIn("4 file(s)", output)
+
+    def test_svg_and_htm_files_in_site_directory_are_scanned(self):
+        site = self.root / "site"
+        (site / "assets").mkdir(parents=True)
+        (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
+        (site / "extra.htm").write_text(
+            '<img src="https://cdn.example.invalid/htm.png">',
+            encoding="utf-8",
+        )
+        (site / "assets" / "diagram.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg">'
+            '<image href="https://cdn.example.invalid/ext.png"/></svg>',
+            encoding="utf-8",
+        )
+        code, output, errors = run([str(site)])
+        self.assertEqual((1, ""), (code, output))
+        self.assertEqual(
+            [
+                "assets/diagram.svg: external image href https://cdn.example.invalid/ext.png",
+                "extra.htm: external img src https://cdn.example.invalid/htm.png",
+            ],
+            errors.splitlines(),
+        )
 
     def test_findings_exit_one_with_file_colon_finding_lines(self):
         site = self.root / "site"
         (site / "guide").mkdir(parents=True)
         (site / "assets").mkdir(parents=True)
+        (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
         (site / "guide" / "index.html").write_text(
             '<pre class="mermaid">graph TD</pre><img src="//cdn.example.invalid/x.png">',
             encoding="utf-8",
@@ -177,19 +652,25 @@ class DirectoryAndCliTests(unittest.TestCase):
         self.assertEqual((1, ""), (code, output))
         self.assertEqual(
             [
-                "assets/extra.css: external css url https://cdn.example.invalid/bg.png?v=3",
+                "assets/extra.css: external css https://cdn.example.invalid/bg.png?v=3",
                 "guide/index.html: mermaid class on <pre>",
                 "guide/index.html: external img src //cdn.example.invalid/x.png",
             ],
             errors.splitlines(),
         )
 
-    def test_missing_empty_or_non_directory_exits_two(self):
+    def test_missing_empty_css_only_or_non_directory_exits_two(self):
         empty = self.root / "empty"
         empty.mkdir()
         non_site = self.root / "non-site"
         non_site.mkdir()
         (non_site / "notes.txt").write_text("no html or css", encoding="utf-8")
+        css_only = self.root / "css-only"
+        (css_only / "assets").mkdir(parents=True)
+        (css_only / "assets" / "site.css").write_text("body { color: inherit; }", encoding="utf-8")
+        sub_index_only = self.root / "sub-index"
+        (sub_index_only / "guide").mkdir(parents=True)
+        (sub_index_only / "guide" / "index.html").write_text("<!doctype html>", encoding="utf-8")
         single_file = self.root / "page.html"
         single_file.write_text("<!doctype html><title>x</title>", encoding="utf-8")
         cases = (
@@ -197,6 +678,8 @@ class DirectoryAndCliTests(unittest.TestCase):
             [str(self.root / "missing")],
             [str(empty)],
             [str(non_site)],
+            [str(css_only)],
+            [str(sub_index_only)],
             [str(single_file)],
             [str(empty), "--self-test"],
         )
@@ -206,11 +689,20 @@ class DirectoryAndCliTests(unittest.TestCase):
                 self.assertEqual((2, ""), (code, output))
                 self.assertIn("Site check failed:", errors)
 
+    def test_unreadable_utf8_index_html_raises_site_check_error(self):
+        site = self.root / "bad-utf8"
+        site.mkdir()
+        (site / "index.html").write_bytes(b"\xff\xfeinvalid")
+        with self.assertRaises(SiteCheckError):
+            check_site(site)
+        self.assertEqual(2, run([str(site)])[0])
+
     def test_symlink_inside_site_directory_is_refused(self):
         outside = self.root / "outside.html"
         outside.write_text('<script src="https://cdn.example.invalid/x.js"></script>', encoding="utf-8")
         site = self.root / "site"
         site.mkdir()
+        (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
         (site / "linked.html").symlink_to(outside)
         with self.assertRaises(SiteCheckError):
             check_site(site)
@@ -219,8 +711,9 @@ class DirectoryAndCliTests(unittest.TestCase):
 
 class SelfTestTests(unittest.TestCase):
     def test_self_test_passes_and_fails_when_a_rule_is_removed(self):
-        expected_message = f"Site check self-test: {len(EXPECTED_PLANTED) + 3} cases behaved as required\n"
-        self.assertEqual((0, expected_message, ""), run(["--self-test"]))
+        code, output, errors = run(["--self-test"])
+        self.assertEqual((0, ""), (code, errors))
+        self.assertIn("Site check self-test:", output)
         with patch.object(site_check, "is_external_url", return_value=False):
             code, output, errors = run(["--self-test"])
         self.assertEqual((2, ""), (code, output))

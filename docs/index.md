@@ -30,6 +30,10 @@ https://raw.githubusercontent.com/jellysin/repo/main/manifest.json
 
 ## Start here
 
+These steps are for version 0.6.0 and later. The catalog may still offer 0.5.0;
+[Which version you get](get-started.md#which-version-you-get) names the
+differences.
+
 <div class="vx-steps" markdown>
 
 1. **Add the repository** in the administrator dashboard on Jellyfin 12.4 or

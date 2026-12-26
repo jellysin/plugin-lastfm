@@ -8,20 +8,25 @@ the [releases page](https://github.com/jellysin/plugin-lastfm/releases).
 
 ## What is checked and on which Jellyfin versions
 
+!!! note "This page describes version 0.6.0 and later"
+
+    For version 0.5.0, see [Which version you get](get-started.md#which-version-you-get).
+
 The plugin compiles against Jellyfin 12.4.0 and supports Jellyfin 12.4 and
 later. Jellyfin 10.11 and Jellyfin 12.0 to 12.3 servers are unsupported.
 
 ### Checked on every change (Jellyfin 12.4 and newer)
 
-- **Automated server checks on Jellyfin 12.4 and newest Jellyfin 12**: CI boots
-  real Jellyfin 12.4 (the supported floor) and newest Jellyfin 12 server
-  containers against a local Last.fm stand-in to verify user settings row
-  injection, embedded dialog opening without a second sign-in, TLS-proxied
-  browser sign-in, scrobbling, history import, favourite reconciliation,
-  scheduled tasks, restart recovery of interrupted private playlist writes,
-  plugin removal leftovers, catalog installation over a canary build, and
-  10,000-track library search and playback load with eight concurrent HTTP
-  clients.
+- **Server checks on both versions**: CI boots real servers, Jellyfin 12.4 (the
+  oldest supported release) and the newest Jellyfin 12, against a local Last.fm
+  stand-in. On both it checks account isolation, load and restart, the
+  **Last.fm** row in the user settings, history writes and the recovery of an
+  interrupted playlist write.
+- **Only on the newest Jellyfin 12**: the listener flows in the plugin pages,
+  the browser sign-in behind a proxy that ends TLS, and search and playback
+  load with a 10,000-track library.
+- **Only on Jellyfin 12.4**: what remains after the plugin is removed, and a
+  catalog installation over a canary build.
 - **Browser and unit suites**: Browser scenarios in Chromium and client unit
   tests verify root and reverse-proxy base paths, mismatched-address sign-in
   refusals, disconnect and removal review confirmations, accessibility (`axe`),
@@ -29,9 +34,14 @@ later. Jellyfin 10.11 and Jellyfin 12.0 to 12.3 servers are unsupported.
   isolation, Data Protection session storage, outbox bounds and retry rules,
   conservative library matching, storage limits, metadata sanitization, and
   playback callback latency and allocation budgets with 256 linked accounts.
-- **Build reproducibility and supply chain**: CI rebuilds the package from two
-  independent checkouts and verifies identical bytes, SPDX SBOM dependency
-  inventories, build provenance attestations and keyless cosign signatures.
+- **Repeatable build**: CI builds the package from two independent checkouts and
+  requires identical bytes.
+
+### Checked on every release
+
+The release workflow signs the package with cosign and publishes build
+provenance and a list of its dependencies (SBOM) with it. See
+[Release readiness](release-readiness.md).
 
 ### Historical live Last.fm and earlier Jellyfin 12 observations
 
@@ -59,8 +69,8 @@ Full test matrices and recorded evidence are in
 - **Last.fm's exact age cutoff for delayed scrobbles**: Last.fm documents
   ignore code 3 (timestamp too old) and code 4 (timestamp too new) without
   publishing an age window, and that window has not been measured against a
-  live Last.fm account. The Delivery view's 7-day age warning is the plugin's
-  own threshold.
+  live Last.fm account. The 7-day age warning under **Delivery status**
+  is the plugin's own threshold.
 - **Read-only canary folders**: Installing a Plugin Repository release over a
   manual canary folder was checked when Jellyfin can write to the canary
   folder; a canary in a folder the server process cannot write was not checked
