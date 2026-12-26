@@ -27,6 +27,9 @@ later. Jellyfin 10.11 and Jellyfin 12.0 to 12.3 servers are unsupported.
   load with a 10,000-track library.
 - **Only on Jellyfin 12.4**: what remains after the plugin is removed, and a
   catalog installation over a canary build.
+- **From Jellyfin 12.4 to the newest Jellyfin 12**: an account connected on the
+  previous plugin release stays connected after both are upgraded, and after the
+  server configuration is restored from a copy.
 - **Browser and unit suites**: Browser scenarios in Chromium and client unit
   tests verify root and reverse-proxy base paths, mismatched-address sign-in
   refusals, disconnect and removal review confirmations, accessibility (`axe`),

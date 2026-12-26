@@ -1,7 +1,9 @@
 """Built site HTML, CSS and SVG carry no external loads, unsafe tags or Mermaid."""
 
+import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +22,36 @@ from tools.site_check import (
 ROOT = Path(__file__).resolve().parents[2]
 
 PLANTED_HTML_CASES = (
+    (
+        "title-inside-svg",
+        "<svg><title><img src=//cdn.example.invalid/t.png></title></svg>",
+        Finding("index.html", "external img src //cdn.example.invalid/t.png"),
+    ),
+    (
+        "css-escape-in-presentation-attribute",
+        r'<svg><rect fill="u\72l(\68ttps://cdn.example.invalid/f)"/></svg>',
+        Finding("index.html", r"external rect fill u\72l(\68ttps://cdn.example.invalid/f)"),
+    ),
+    (
+        "character-reference-in-svg-style",
+        "<svg><style>a { fill: url(&#47;&#47;cdn.example.invalid/a); }</style></svg>",
+        Finding("index.html", "external css //cdn.example.invalid/a"),
+    ),
+    (
+        "unquoted-source-in-script-markup",
+        '<script>a.innerHTML = "<img src=//cdn.example.invalid/x.png>"</script>',
+        Finding("index.html", "external inline script //cdn.example.invalid/x.png"),
+    ),
+    (
+        "marked-section",
+        "<![CDATA[ > <p>text</p> ]]>",
+        Finding("index.html", "refused marked section"),
+    ),
+    (
+        "line-break-inside-embedded-scheme",
+        '<img srcset="a.png 1x, ht&#10;tps://cdn.example.invalid/n.png 2x">',
+        Finding("index.html", "external img srcset a.png 1x, ht tps://cdn.example.invalid/n.png 2x"),
+    ),
     (
         "base-href",
         '<base href="https://cdn.example.invalid/">',
@@ -352,6 +384,11 @@ PLANTED_HTML_CASES = (
 
 PLANTED_CSS_CASES = (
     (
+        "escaped-slash-is-no-comment",
+        r"a { b: \/*} b { background: url(//cdn.example.invalid/esc.png); }",
+        Finding("site.css", "external css //cdn.example.invalid/esc.png"),
+    ),
+    (
         "import-without-space",
         '@import"https://cdn.example.invalid/no-space.css";',
         Finding("site.css", "external css https://cdn.example.invalid/no-space.css"),
@@ -521,6 +558,7 @@ class HtmlAndCssScanTests(unittest.TestCase):
         </head>
         <body>
           <a href="https://github.com/jellysin/plugin-lastfm/releases">Releases</a>
+          <blockquote cite="https://example.invalid/source">Quoted</blockquote>
           <map name="nav"><area href="https://github.com/jellysin" alt="Org"></map>
           <img src="../assets/how-it-works.dark.svg#only-dark"
                alt="https://example.invalid/alt"
@@ -573,6 +611,25 @@ class HtmlAndCssScanTests(unittest.TestCase):
             [Finding("index.html", "external img src https://cdn.example.invalid/late.png")],
             scan_html("index.html", many),
         )
+
+    def test_xml_documents_read_cdata_references_and_refuse_entities(self):
+        style = "<svg><style>%s</style></svg>"
+        address = "//cdn.example.invalid/a"
+        for name in ("figure.svg", "page.xhtml", "page.xht"):
+            for body in (f"<![CDATA[a {{ fill: url({address}); }}]]>", "a { fill: url(&#47;/cdn.example.invalid/a); }"):
+                with self.subTest(name=name, body=body):
+                    self.assertEqual([Finding(name, f"external css {address}")], scan_html(name, style % body))
+        prefixed = f"<s:svg><s:style><![CDATA[a {{ fill: url({address}); }}]]></s:style></s:svg>"
+        self.assertEqual([Finding("figure.svg", f"external css {address}")], scan_html("figure.svg", prefixed))
+        entity = '<!DOCTYPE svg [<!ENTITY a "text">]><svg/>'
+        self.assertEqual([Finding("figure.svg", "refused entity declaration")], scan_html("figure.svg", entity))
+
+    def test_long_hostile_input_takes_linear_time(self):
+        started = time.process_time()
+        scan_html("index.html", '<img alt="x" data-pad="' + " " * 400_000 + '">')
+        scan_html("index.html", '<img src="data:image/svg+xml,' + "<!--" * 100_000 + '">')
+        scan_css("site.css", "\\/*" * 100_000 + "u\\72l(" * 100_000)
+        self.assertLess(time.process_time() - started, 20)
 
     def test_finding_truncates_long_value_at_120_characters(self):
         long_url = "https://cdn.example.invalid/" + ("a" * 140)
@@ -696,6 +753,51 @@ class DirectoryAndCliTests(unittest.TestCase):
         with self.assertRaises(SiteCheckError):
             check_site(site)
         self.assertEqual(2, run([str(site)])[0])
+
+    def test_each_page_suffix_is_read(self):
+        for suffix in ("html", "htm", "xhtml", "xht", "svg", "css"):
+            with self.subTest(suffix=suffix):
+                site = self.root / suffix
+                site.mkdir()
+                (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
+                planted = "a { background: url(//cdn.example.invalid/a); }"
+                if suffix != "css":
+                    planted = f"<svg><style>{planted}</style></svg>"
+                (site / f"extra.{suffix}").write_text(planted, encoding="utf-8")
+                self.assertEqual([Finding(f"extra.{suffix}", "external css //cdn.example.invalid/a")], check_site(site)[0])
+
+    def test_size_and_count_limits_are_refused(self):
+        site = self.root / "limits"
+        (site / "guide").mkdir(parents=True)
+        for name in ("index.html", "guide/index.html"):
+            (site / name).write_text(site_check.CLEAN_HTML, encoding="utf-8")
+        self.assertEqual(2, check_site(site)[1])
+        for limit in ("MAX_FILE_BYTES", "MAX_FILES", "MAX_DIRECTORIES"):
+            with self.subTest(limit=limit), patch.object(site_check, limit, 1), self.assertRaises(SiteCheckError):
+                check_site(site)
+
+    def test_directory_that_cannot_be_listed_is_refused(self):
+        site = self.root / "locked"
+        (site / "guide").mkdir(parents=True)
+        (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
+        real = os.scandir
+
+        def scandir(path):
+            if Path(path).name == "guide":
+                raise PermissionError("planted")
+            return real(path)
+
+        with patch.object(site_check.os, "scandir", scandir):
+            self.assertEqual(2, run([str(site)])[0])
+
+    def test_linked_directory_is_refused(self):
+        site = self.root / "linked"
+        site.mkdir()
+        (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
+        (self.root / "elsewhere").mkdir()
+        (site / "guide").symlink_to(self.root / "elsewhere", target_is_directory=True)
+        with self.assertRaises(SiteCheckError):
+            check_site(site)
 
     def test_symlink_inside_site_directory_is_refused(self):
         outside = self.root / "outside.html"

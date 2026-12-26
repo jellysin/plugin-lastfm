@@ -2,8 +2,10 @@
 
 The check is an allow-list: a web address may stand only where a browser never loads it, such as
 the target of a link or a canonical address. Everywhere else it is a finding, also in an element
-or attribute this file does not know. Script files (.js) are not read: the theme's own bundle
-names a host for Mermaid, which it contacts only for a "mermaid" class, and that class is refused.
+or attribute this file does not know. Script files (.js) are not read. The theme's own bundle
+names three hosts: one for Mermaid, contacted only for a "mermaid" class, which is refused here;
+one for a polyfill that only browsers without ResizeObserver load; and the GitHub API, contacted
+only when mkdocs.yml sets repo_url.
 """
 
 import argparse
@@ -27,7 +29,7 @@ SITE_SUFFIXES = (".html", ".htm", ".xhtml", ".xht", ".css", ".svg")
 LINK_TARGETS = frozenset({"href", "xlink:href"})
 LINK_ELEMENTS = frozenset({"a", "area"})
 PASSIVE_RELS = frozenset({"canonical", "alternate", "next", "prev", "license", "author", "edit"})
-TEXT_ATTRIBUTES = frozenset({"alt", "title", "value", "placeholder", "data-clipboard-text"})
+TEXT_ATTRIBUTES = frozenset({"alt", "cite", "title", "value", "placeholder", "data-clipboard-text"})
 TEXT_PREFIXES = ("aria-", "xmlns")
 # Elements that run or render the content of a data:, blob: or javascript: address.
 ACTIVE_ATTRIBUTES = {
@@ -47,13 +49,13 @@ SCHEME = r"(?<![a-z0-9+.-])(?:https?|wss?|ftp):"
 EMBEDDED = re.compile(
     SCHEME + r"""[^\s"'()<>]*|(?<![^\s"'`(,;=>])[\\/]{2}[^\s"'()<>]*""", re.IGNORECASE
 )
-# In a script "// text" is a comment, so "//" counts only right after a quote.
+# In a script "// text" is a comment, so "//" counts only right after a quote or "=".
 SCRIPT_EMBEDDED = re.compile(
-    SCHEME + r"""[^\s"'`()<>]*|(?<=["'`])(?:\\?/){2}[^\s"'`()<>]*""", re.IGNORECASE
+    SCHEME + r"""[^\s"'`()<>]*|(?<=["'`=])(?:\\?/){2}[^\s"'`()<>]*""", re.IGNORECASE
 )
-SVG_DATA = re.compile(r"""\s*["']?\s*data:image/svg\+xml[;,]""", re.IGNORECASE)
+SVG_DATA = re.compile(r"""\s*+["']?\s*+data:image/svg\+xml[;,]""", re.IGNORECASE)
 SVG_NAMESPACE = re.compile(r"""http://www\.w3\.org/(?:2000/svg|1999/xlink)(?=["'\s>%\\]|$)""")
-XML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+XML_COMMENT = re.compile(r"<!--(?:.*?-->|.*\Z)", re.DOTALL)
 # url( with each letter plain or as a CSS escape.
 CSS_URL_NAME = (
     r"(?:\\?u|\\0{0,4}[57]5\s?)(?:\\?r|\\0{0,4}[57]2\s?)(?:\\?l|\\0{0,4}[46]c\s?)\("
@@ -61,6 +63,7 @@ CSS_URL_NAME = (
 CSS_TOKEN = re.compile(
     r"(?P<comment>/\*.*?(?:\*/|\Z))"
     r"|(?P<name>" + CSS_URL_NAME + r""")(?P<bare>\s*+(?!["'])(?:\\.|[^)\\])*+\)?)"""
+    r"|(?P<escape>\\(?:[0-9a-f]{1,6}(?:\r\n|[ \t\r\n\f])?|\r\n|.))"
     r"""|(?P<string>"(?:\\.|[^"\\\n])*+"?|'(?:\\.|[^'\\\n])*+'?)""",
     re.IGNORECASE | re.DOTALL,
 )
@@ -190,9 +193,12 @@ def value_is_external(value: str) -> bool:
     """True when an attribute value is, or contains, an external address."""
     cleaned = without_svg_text(value)
     joined = re.sub(r"[\t\r\n]", "", cleaned)
-    return is_external_url(cleaned) or any(
+    if is_external_url(cleaned) or any(
         next(embedded_urls(text), None) is not None for text in (cleaned, joined)
-    )
+    ):
+        return True
+    # SVG presentation attributes such as fill hold CSS, where an escape can hide the address.
+    return "\\" in value and next(css_urls(value), None) is not None
 
 
 def decode_css_escape(match: re.Match[str]) -> str:
@@ -206,9 +212,11 @@ def decode_css_escape(match: re.Match[str]) -> str:
 
 
 def plain_css_token(match: re.Match[str]) -> str:
-    """Return a CSS comment as a space and a string or url( ) with its escapes decoded."""
+    """Return a CSS comment as a space and any other token with its escapes decoded."""
     if match.group("comment") is not None:
         return " "
+    if match.group("escape") is not None:
+        return CSS_ESCAPE.sub(decode_css_escape, match.group("escape"))
     if match.group("string") is not None:
         return without_svg_text(CSS_ESCAPE.sub(decode_css_escape, match.group("string")))
     return "url(" + without_svg_text(CSS_ESCAPE.sub(decode_css_escape, match.group("bare")))
@@ -266,9 +274,13 @@ def refused_attribute(tag: str, name: str, attributes: dict[str, str]) -> str | 
 class HTMLScanner(HTMLParser):
     """Collect the findings of one HTML or SVG document."""
 
+    # Inside SVG a browser reads elements in <title>, so none is taken as plain text here.
+    RCDATA_CONTENT_ELEMENTS = ()
+
     def __init__(self, source: str) -> None:
         super().__init__(convert_charrefs=True)
         self.source = source
+        self.is_xml = source.lower().endswith((".svg", ".xhtml", ".xht"))
         self.findings: list[Finding] = []
         self._raw_tag: str | None = None
         self._raw_chunks: list[str] = []
@@ -312,21 +324,29 @@ class HTMLScanner(HTMLParser):
             self._add("refused entity declaration")
 
     def unknown_decl(self, data: str) -> None:
-        self.handle_data(data)
+        # Only XML has CDATA sections; HTML ends one at the first ">" and reads the rest as markup.
+        if self.is_xml:
+            self.handle_data(data)
+        else:
+            self._add("refused marked section")
 
     def handle_endtag(self, tag: str) -> None:
         if tag.lower().rpartition(":")[2] == self._raw_tag:
             self._finish_raw()
 
     def _finish_raw(self) -> None:
+        # Character references count in XML and in SVG inside HTML, so both readings are scanned.
         text = "".join(self._raw_chunks)
-        if self.source.lower().endswith((".svg", ".xhtml", ".xht")):
-            text = html.unescape(text)
-        if self._raw_tag == "style":
-            self.findings.extend(scan_css(self.source, text))
-        elif self._raw_tag == "script":
-            for url in embedded_urls(text, SCRIPT_EMBEDDED):
-                self._add(f"external inline script {shown(url)}")
+        found: list[Finding] = []
+        for reading in dict.fromkeys((text, html.unescape(text))):
+            if self._raw_tag == "style":
+                found.extend(scan_css(self.source, reading))
+            elif self._raw_tag == "script":
+                found.extend(
+                    Finding(self.source, f"external inline script {shown(url)}")
+                    for url in embedded_urls(reading, SCRIPT_EMBEDDED)
+                )
+        self.findings.extend(dict.fromkeys(found))
         self._raw_tag = None
         self._raw_chunks = []
 
@@ -353,6 +373,11 @@ def read_text(path: Path) -> str:
         raise SiteCheckError(f"{path.name} is not UTF-8 text") from error
 
 
+def refuse_unreadable(error: OSError) -> None:
+    """Stop the walk; os.walk would skip a directory it cannot list."""
+    raise error
+
+
 def site_files(root: Path) -> list[Path]:
     """List the files to read under root; refuse links and a directory without index.html."""
     root = Path(root)
@@ -360,7 +385,7 @@ def site_files(root: Path) -> list[Path]:
         raise SiteCheckError(f"{root} is not a readable directory")
     found: list[Path] = []
     directory_count = 0
-    for current, directories, files in os.walk(root, followlinks=False):
+    for current, directories, files in os.walk(root, onerror=refuse_unreadable, followlinks=False):
         directory_count += 1
         if directory_count > MAX_DIRECTORIES:
             raise SiteCheckError("site directory exceeds the directory limit")

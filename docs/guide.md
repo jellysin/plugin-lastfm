@@ -105,16 +105,16 @@ JellySin Last.fm**.
 
 ### Limits
 
-- Large collections take several 200-track runs to finish their first pass. One
-  account can reconcile at most 20,000 tracks; above that the run stops with a
-  message.
+- Large collections take several 200-track runs to finish their first pass.
+- One account can hold at most 10,000 Jellyfin favourites and 10,000 Last.fm
+  loved tracks. Above either number every run stops and nothing is reconciled.
 - Ambiguous tracks with multiple local candidates are left unchanged rather
   than guessed.
 - Background and manual sync runs never unlove a track on Last.fm or clear a
   Jellyfin favourite; removals happen only when confirmed on the review page.
 - Reconciliation pauses for that run if Last.fm's paginated loved-track list
-  changes during the read, returns an empty intermediate page, mismatches its
-  reported total, or exceeds 50 pages of 200 tracks.
+  changes during the read, returns an empty intermediate page or mismatches its
+  reported total.
 - In-memory snapshot and match reuse lasts at most 24 hours for up to 8 users
   and 10,000 tracks per user, and is cleared on server restart.
 
