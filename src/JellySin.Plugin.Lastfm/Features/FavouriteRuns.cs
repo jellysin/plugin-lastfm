@@ -43,7 +43,7 @@ public sealed class FavouriteRuns(FavouritesService favourites, TimeProvider clo
         // Sampled while the user's lock is held: a run seen here may still change the review or may just be finishing;
         // one no longer listed is part of the review.
         var running = false;
-        var review = await favourites.ReviewRemovalAsync(userId, reviewId, apply, () => running = IsRunning(userId), request).ConfigureAwait(false);
+        var review = await favourites.ReviewRemovalWithStoredAsync(userId, reviewId, apply, () => running = IsRunning(userId), request).ConfigureAwait(false);
         return review with { Running = running || IsRunning(userId) };
     }
 

@@ -214,7 +214,7 @@ public sealed class FeatureEndpointTests
 
         Task<IDisposable>? next = null;
         var held = false;
-        await fixture.Favourites.ReviewRemovalAsync(fixture.Core.UserId, removal.Id, true, () =>
+        await fixture.Favourites.ReviewRemovalWithStoredAsync(fixture.Core.UserId, removal.Id, true, () =>
         {
             next = fixture.Locks.EnterAsync(fixture.Core.UserId, ct);
             held = !next.IsCompleted;

@@ -127,10 +127,10 @@ public sealed class FavouritesService(MusicApi api, IMusicLibrary library, IMusi
     }
 
     public Task<FavouriteReview> ReviewRemovalAsync(Guid userId, Guid reviewId, bool apply, CancellationToken ct) =>
-        ReviewRemovalAsync(userId, reviewId, apply, null, ct);
+        ReviewRemovalWithStoredAsync(userId, reviewId, apply, null, ct);
 
     /// <summary>Calls <paramref name="stored"/> after the decision is stored and before another run can change the review.</summary>
-    internal async Task<FavouriteReview> ReviewRemovalAsync(Guid userId, Guid reviewId, bool apply, Action? stored, CancellationToken ct)
+    internal async Task<FavouriteReview> ReviewRemovalWithStoredAsync(Guid userId, Guid reviewId, bool apply, Action? stored, CancellationToken ct)
     {
         using var accountOperation = accounts.LinkOperation(userId, ct);
         ct = accountOperation.Token;
