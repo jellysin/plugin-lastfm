@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.1](https://github.com/jellysin/plugin-lastfm/compare/v0.6.0...v0.6.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **favourites:** report a sync that ends while its review is read ([#363](https://github.com/jellysin/plugin-lastfm/issues/363)) ([c8606d9](https://github.com/jellysin/plugin-lastfm/commit/c8606d94c64bdf90973d843a509066961c92f72e))
+* **favourites:** send a like made while a synchronization runs ([#348](https://github.com/jellysin/plugin-lastfm/issues/348)) ([072ccf1](https://github.com/jellysin/plugin-lastfm/commit/072ccf16a30557a40aaac1d34b90d7a4e102c8d6))
+* **playlists:** keep the recipe name when a playlist is regenerated ([#351](https://github.com/jellysin/plugin-lastfm/issues/351)) ([5288db4](https://github.com/jellysin/plugin-lastfm/commit/5288db43d10044fb587ebdb6f56a980ba2a00b78))
+
 ## [0.6.0](https://github.com/jellysin/plugin-lastfm/compare/v0.5.0...v0.6.0) (2026-12-15)
 
 
