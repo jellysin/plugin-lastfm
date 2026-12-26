@@ -7,10 +7,10 @@ removing the plugin. If you run an older Last.fm plugin, follow
 
 ## Which version you get
 
-!!! note "These pages describe version 0.6.0 and later"
+!!! note "These pages describe the versions after 0.5.0"
 
-    The plugin catalog may still offer version 0.5.0. That version runs on
-    Jellyfin 12.0 and later and has no **Last.fm** row in the user settings:
+    Jellyfin's plugin catalog shows the version it installs. Version 0.5.0 runs
+    on Jellyfin 12.0 and later and has no **Last.fm** row in the user settings:
     each user opens `/JellySin/Lastfm/` on the server instead. The
     [releases page](https://github.com/jellysin/plugin-lastfm/releases) lists
     what is published.

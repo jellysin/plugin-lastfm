@@ -8,8 +8,8 @@ hide: [navigation, toc]
 
 # JellySin Last.fm
 
-Last.fm music integration for people who run their own Jellyfin 12 server.
-It adds scrobbling, favourites, listening insights, discovery and playlists.
+JellySin Last.fm connects your Jellyfin server to Last.fm. It sends what you
+listen to and keeps favourites and loved tracks in step.
 
 [Get started](get-started.md){ .md-button .md-button--primary }
 [Feature guide](guide.md){ .md-button }
@@ -30,7 +30,7 @@ https://raw.githubusercontent.com/jellysin/repo/main/manifest.json
 
 ## Start here
 
-These steps are for version 0.6.0 and later. The catalog may still offer 0.5.0;
+These steps are for versions after 0.5.0. If the catalog offers you 0.5.0,
 [Which version you get](get-started.md#which-version-you-get) names the
 differences.
 
@@ -45,8 +45,8 @@ differences.
 3. **Connect Last.fm** from the Last.fm row in Jellyfin user settings (or the
    plugin settings page as administrator) and allow access on Last.fm.
 
-4. **Choose features** for your account, including scrobbling, favourite
-   reconciliation, history import and private playlists.
+4. **Choose features** for your account, such as scrobbling, shared
+   favourites, history import and private playlists.
 
 </div>
 
@@ -56,42 +56,42 @@ differences.
 
 - [Scrobbling](guide.md#scrobbling)
 
-    Send now-playing updates and scrobbles from observed listening through a
-    bounded durable queue with visible retry state.
+    Last.fm shows what is playing now and records what you really listened to.
+    If Last.fm cannot be reached, plays wait on your server.
 
 - [Favourites](guide.md#favourites)
 
-    Reconcile Last.fm loved tracks and Jellyfin favourites with an additive
-    first merge and explicit review before removals.
+    Bring loved tracks and Jellyfin favourites together. The first run only
+    adds; you see later removals before they are applied.
 
 - [Listening history and insights](guide.md#listening-history-and-insights)
 
-    Browse recent listens, top charts and overview statistics, or preview an
-    optional import of aggregate play counts and dates.
+    See recent plays, top charts and statistics. You can also import play
+    counts and last-played dates after a preview.
 
 - [Discovery](guide.md#discovery)
 
-    Find similar music already playable in your Jellyfin library alongside
-    Last.fm links for tracks, artists and albums you do not have locally.
+    Find similar music you already own, and Last.fm links for tracks, artists
+    and albums you do not.
 
 - [Playlists](guide.md#playlists)
 
-    Build private Jellyfin playlists from loved tracks, charts, similarity or
-    discovery with saved recipes and optional daily refresh.
+    Build private Jellyfin playlists from loved tracks, charts, similar music
+    or discovery, refreshed every day if you like.
 
 - [Metadata](guide.md#metadata)
 
-    Fetch plain-text artist biographies, album wikis and release dates into
-    Jellyfin, and show Last.fm links on artist and album pages.
+    Show artist biographies, album texts and release dates from Last.fm, with
+    a link to the page they come from.
 
 </div>
 
 ## How a play reaches Last.fm
 
-Playback callbacks record bounded observations in memory without blocking media
-playback. Once actual listening passes the track threshold, the play enters a
-bounded durable queue on disk and goes to Last.fm, where temporary failures
-stay queued for retry.
+Jellyfin tells the plugin what is playing, and playback never waits for the
+plugin. Once you have listened long enough for the play to count, it is saved on
+your server and sent to Last.fm. If that fails for now, it stays saved and is
+sent again later.
 
 <div class="vx-figure" markdown>
 

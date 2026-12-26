@@ -43,6 +43,51 @@ PLANTED_HTML_CASES = (
         Finding("index.html", "external inline script //cdn.example.invalid/x.png"),
     ),
     (
+        "self-closing-script",
+        '<script/>fetch("https://cdn.example.invalid/x")</script>',
+        Finding("index.html", "refused self-closing <script>"),
+    ),
+    (
+        "self-closing-style",
+        '<style />@import "https://cdn.example.invalid/x";</style>',
+        Finding("index.html", "refused self-closing <style>"),
+    ),
+    (
+        "frame-data-source",
+        '<frame src="data:text/html,x">',
+        Finding("index.html", "refused frame src data:text/html,x"),
+    ),
+    (
+        "blob-source",
+        '<script src="blob:x"></script>',
+        Finding("index.html", "refused script src blob:x"),
+    ),
+    (
+        "javascript-source",
+        '<iframe src="java&#10;script:x()"></iframe>',
+        Finding("index.html", "refused iframe src java script:x()"),
+    ),
+    (
+        "vbscript-source",
+        '<iframe src="vbscript:x"></iframe>',
+        Finding("index.html", "refused iframe src vbscript:x"),
+    ),
+    (
+        "padded-refresh",
+        '<meta http-equiv=" refresh " content="0; url=/a">',
+        Finding("index.html", "refused meta http-equiv 0; url=/a"),
+    ),
+    (
+        "address-hidden-when-references-are-decoded",
+        '<style>a { content: "&quot;/*"; background: url(//cdn.example.invalid/r.png); }</style>',
+        Finding("index.html", "external css //cdn.example.invalid/r.png"),
+    ),
+    (
+        "unclosed-style",
+        '<style>@import "//cdn.example.invalid/u.css";',
+        Finding("index.html", "external css //cdn.example.invalid/u.css"),
+    ),
+    (
         "marked-section",
         "<![CDATA[ > <p>text</p> ]]>",
         Finding("index.html", "refused marked section"),
@@ -384,6 +429,16 @@ PLANTED_HTML_CASES = (
 
 PLANTED_CSS_CASES = (
     (
+        "line-continuation-inside-address",
+        'a { background: url("ht\\\ntps://cdn.example.invalid/c.png"); }',
+        Finding("site.css", "external css https://cdn.example.invalid/c.png"),
+    ),
+    (
+        "tab-inside-address",
+        'a { background: url("ht\ttps://cdn.example.invalid/t.png"); }',
+        Finding("site.css", "external css https://cdn.example.invalid/t.png"),
+    ),
+    (
         "escaped-slash-is-no-comment",
         r"a { b: \/*} b { background: url(//cdn.example.invalid/esc.png); }",
         Finding("site.css", "external css //cdn.example.invalid/esc.png"),
@@ -621,6 +676,9 @@ class HtmlAndCssScanTests(unittest.TestCase):
                     self.assertEqual([Finding(name, f"external css {address}")], scan_html(name, style % body))
         prefixed = f"<s:svg><s:style><![CDATA[a {{ fill: url({address}); }}]]></s:style></s:svg>"
         self.assertEqual([Finding("figure.svg", f"external css {address}")], scan_html("figure.svg", prefixed))
+        nested = '<svg><s:style>@import "//cdn.example.invalid/n.css";<s:script>x</s:script></s:style></svg>'
+        self.assertEqual([Finding("figure.svg", "external css //cdn.example.invalid/n.css")], scan_html("figure.svg", nested))
+        self.assertEqual([], scan_html("figure.svg", "<svg><style/><script/></svg>"))
         entity = '<!DOCTYPE svg [<!ENTITY a "text">]><svg/>'
         self.assertEqual([Finding("figure.svg", "refused entity declaration")], scan_html("figure.svg", entity))
 
@@ -789,6 +847,21 @@ class DirectoryAndCliTests(unittest.TestCase):
 
         with patch.object(site_check.os, "scandir", scandir):
             self.assertEqual(2, run([str(site)])[0])
+
+    def test_linked_root_is_refused(self):
+        site = self.root / "real"
+        site.mkdir()
+        (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
+        (self.root / "link").symlink_to(site, target_is_directory=True)
+        with self.assertRaises(SiteCheckError):
+            check_site(self.root / "link")
+
+    def test_uppercase_suffix_is_read(self):
+        site = self.root / "upper"
+        site.mkdir()
+        (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
+        (site / "SITE.CSS").write_text('@import "//cdn.example.invalid/a.css";', encoding="utf-8")
+        self.assertEqual([Finding("SITE.CSS", "external css //cdn.example.invalid/a.css")], check_site(site)[0])
 
     def test_linked_directory_is_refused(self):
         site = self.root / "linked"

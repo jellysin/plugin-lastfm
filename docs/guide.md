@@ -5,7 +5,7 @@ Each listener opens their personal controls from **User settings > Last.fm**,
 while administrators manage server-wide rules under **Dashboard > Plugins >
 JellySin Last.fm**.
 
-!!! note "This page describes version 0.6.0 and later"
+!!! note "This page describes the versions after 0.5.0"
 
     For version 0.5.0, see [Which version you get](get-started.md#which-version-you-get).
 

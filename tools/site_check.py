@@ -301,6 +301,12 @@ class HTMLScanner(HTMLParser):
             self._finish_raw()
             self._raw_tag = name
 
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        super().handle_startendtag(tag, attrs)
+        # HTML ignores the slash and reads what follows as script or style; only XML closes here.
+        if not self.is_xml and tag.lower().rpartition(":")[2] in {"script", "style"}:
+            self._add(f"refused self-closing <{tag.lower()}>")
+
     def _check_attribute(self, tag: str, name: str, attributes: dict[str, str]) -> None:
         refused = refused_attribute(tag, name, attributes)
         if refused is not None:

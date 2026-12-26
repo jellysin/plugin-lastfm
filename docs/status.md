@@ -8,35 +8,37 @@ the [releases page](https://github.com/jellysin/plugin-lastfm/releases).
 
 ## What is checked and on which Jellyfin versions
 
-!!! note "This page describes version 0.6.0 and later"
+!!! note "This page describes the versions after 0.5.0"
 
     For version 0.5.0, see [Which version you get](get-started.md#which-version-you-get).
 
 The plugin compiles against Jellyfin 12.4.0 and supports Jellyfin 12.4 and
 later. Jellyfin 10.11 and Jellyfin 12.0 to 12.3 servers are unsupported.
 
-### Checked on every change (Jellyfin 12.4 and newer)
+### Checked on every change (Jellyfin 12.4)
 
-- **Server checks on both versions**: CI boots real servers, Jellyfin 12.4 (the
-  oldest supported release) and the newest Jellyfin 12, against a local Last.fm
-  stand-in. On both it checks account isolation, load and restart, the
-  **Last.fm** row in the user settings, history writes and the recovery of an
-  interrupted playlist write.
-- **Only on the newest Jellyfin 12**: the listener flows in the plugin pages,
-  the browser sign-in behind a proxy that ends TLS, and search and playback
-  load with a 10,000-track library.
-- **Only on Jellyfin 12.4**: what remains after the plugin is removed, and a
-  catalog installation over a canary build.
-- **From Jellyfin 12.4 to the newest Jellyfin 12**: an account connected on the
-  previous plugin release stays connected after both are upgraded, and after the
-  server configuration is restored from a copy.
+Jellyfin 12.4 is both the oldest supported and the newest release the checks run
+on today. When a newer Jellyfin 12 is added, the oldest and the newest are both
+checked.
+
+- **Server checks**: CI boots a real Jellyfin 12.4 server against a local Last.fm
+  stand-in. It checks account isolation, load and restart, the **Last.fm** row in
+  the user settings, history writes, the recovery of an interrupted playlist
+  write, the listener flows in the plugin pages, the browser sign-in behind a
+  proxy that ends TLS, and search and playback load with a 10,000-track library.
+- **Installing, updating and removing**: a catalog installation over a canary
+  build, and what remains after the plugin is removed. An account connected on
+  the previous plugin release stays connected after the plugin is updated, and
+  after the server configuration is restored from a copy. Upgrading the Jellyfin
+  server itself is not covered until a newer release is added.
 - **Browser and unit suites**: Browser scenarios in Chromium and client unit
   tests verify root and reverse-proxy base paths, mismatched-address sign-in
   refusals, disconnect and removal review confirmations, accessibility (`axe`),
   keyboard navigation and bundle budgets. Unit and security tests cover user
   isolation, Data Protection session storage, outbox bounds and retry rules,
-  conservative library matching, storage limits, metadata sanitization, and
-  playback callback latency and allocation budgets with 256 linked accounts.
+  conservative library matching, storage limits and metadata sanitization.
+- **Benchmark**: playback callbacks stay within latency and allocation budgets
+  with 256 linked accounts.
 - **Repeatable build**: CI builds the package from two independent checkouts and
   requires identical bytes.
 
