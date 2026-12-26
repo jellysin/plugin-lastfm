@@ -9,7 +9,17 @@ const playlistName = 'Last.fm loved tracks';
 const detail = itemId => origin + '/web/index.html#/details?id=' + itemId + '&serverId=fixture-server';
 const run = { origin, serverId: 'fixture-server', seed: 'Seed', seedPlays: 42, seedItemId: id,
   artist: 'Artist', album: 'Album', similarLocal: 'Local', similarPlays: 7, similarItemId: 'local',
+  artistItemId: 'artist', albumItemId: 'album',
   similarRemote: 'Remote', lastfmUser: 'fixture-listener', admin: {}, listener: { id: 'listener' } };
+const musicSelector = 'a[href^="https://www.last.fm/music/"]';
+// An address names the same page whatever the order of its query.
+const pageKey = address => {
+  const [path, query] = address.split('?');
+  const sorted = new URLSearchParams(query);
+  sorted.sort();
+  return path + '?' + sorted;
+};
+const musicLink = itemId => musicSelector + ':href@' + pageKey(detail(itemId));
 const values = {
   '#jellysin-application-status': 'In use: an application override stored on this server. Connected accounts must connect again after a change.',
   '#jellysin-connection-status': 'Last.fm is not connected.',
@@ -35,6 +45,9 @@ const values = {
   '#history-preview-list .detail': ['Last played: unknown → yesterday', 'Last played: unknown → yesterday'],
   '#playlist-list li': playlistName, '#playlist-list li a': 'Open playlist',
   '#playlist-list li a:href': detail(id),
+  [musicSelector]: 'Last.fm',
+  [musicLink('artist')]: 'https://www.last.fm/music/Artist',
+  [musicLink('album')]: 'https://www.last.fm/music/Artist/Album',
 };
 const api = {
   recipe: { playlistId: id, name: playlistName },
@@ -48,28 +61,29 @@ function fixture(changes, apiChanges) {
   // The page checks pass one pattern, /\S/ (any visible text); the fake models it without running a pattern, and a new
   // pattern fails here until it is modelled too.
   const accepts = (value, { hasText, hasNotText }) => {
-    if (hasText instanceof RegExp) {
-      assert.equal(String(hasText), String(/\S/), 'unmodelled hasText pattern');
-      return value.trim() !== '';
-    }
-    return hasText ? value.includes(hasText) : !value.startsWith(String(hasNotText ?? 'unmatched'));
+    if (!(hasText instanceof RegExp)) return hasText ? value.includes(hasText) : !value.startsWith(String(hasNotText ?? 'unmatched'));
+    assert.equal(String(hasText), String(/\S/), 'unmodelled hasText pattern');
+    return value.trim() !== '';
   };
+  // A link can differ per opened address, so the artist and album pages have their own.
+  let address = '';
   // A filtered locator keeps only the values its filter accepts, as Playwright keeps only matching elements.
   class FakeLocator {
     constructor(selector, kept) { this.selector = selector; this.kept = kept; }
     shown() { return read(this.selector).filter(this.kept ?? (() => true)); }
     filter(options) {
-      const kept = this.kept ?? (() => true);
-      return new FakeLocator(this.selector, value => kept(value) && accepts(value, options));
+      return new FakeLocator(this.selector, value => (this.kept?.(value) ?? true) && accepts(value, options));
     }
     or(other) {
-      const either = [this.kept, other.kept].map(kept => kept ?? (() => true));
-      return new FakeLocator(this.selector, value => either.some(kept => kept(value)));
+      return new FakeLocator(this.selector, value => [this, other].some(({ kept }) => kept?.(value) ?? true));
     }
     first() { return new FakeLocator(this.selector); }
     locator(child, options) { return locate(this.selector + ' ' + child, options); }
     async waitFor() { assert.ok(!this.kept || this.shown().length > 0, 'text did not match ' + this.selector); }
-    async getAttribute() { return contents[this.selector + ':href'] ?? null; }
+    async getAttribute() {
+      if (this.kept && this.shown().length === 0) return null;
+      return contents[this.selector + ':href@' + address] ?? contents[this.selector + ':href'] ?? null;
+    }
     async textContent() { return this.shown().join(' '); }
     async count() { return read(this.selector).length; }
     async isChecked() { return contents[this.selector] ?? true; }
@@ -83,7 +97,7 @@ function fixture(changes, apiChanges) {
   const locate = (selector, options) => options ? new FakeLocator(selector).filter(options) : new FakeLocator(selector);
   const response = { url: () => origin + '/JellySin/Lastfm/Me/Playlists',
     request: () => ({ method: () => 'POST' }), status: () => postStatus, ok: () => postStatus === 200, json: async () => recipe };
-  const page = { locator: locate, goto: async () => {}, click: async () => {}, fill: async () => {}, waitForFunction: async () => {},
+  const page = { locator: locate, goto: async target => { address = pageKey(target); }, click: async () => {}, fill: async () => {}, waitForFunction: async () => {},
     waitForResponse: async (match, options) => {
       assert.ok(options.timeout > 0);
       if (await match(response)) return response;
@@ -107,6 +121,12 @@ const plants = [
   ['ordinary user connects through the stand-in', { '#connection-status': 'Connected as fixture-listener-other' }, /connection-status/],
   ['disconnect confirmation', { '#disconnect-confirmation p': 'Disconnect?' }, /disconnect-confirmation/],
   ['administrator scheduled tasks', { 'h3': ['Reconcile Last.fm favourites', 'Refresh Last.fm playlists (retired)', 'Retry Last.fm scrobble delivery'] }, /h3/],
+  ['artist and album links to Last.fm', { [musicSelector]: 'Other site' }, /artist link/],
+  ['artist and album links to Last.fm', { [musicLink('artist')]: 'https://www.last.fm/music/Artis' }, /artist link/],
+  ['artist and album links to Last.fm', { [musicLink('artist')]: 'https://www.last.fm/music/Other' }, /artist link/],
+  ['artist and album links to Last.fm', { [musicLink('artist')]: 'https://www.last.fm/music/Artist+2' }, /artist link/],
+  ['artist and album links to Last.fm', { [musicLink('album')]: 'https://www.last.fm/music/Artist' }, /album link/],
+  ['artist and album links to Last.fm', { [musicLink('album')]: 'https://www.last.fm/music/Artist/Album+2' }, /album link/],
   ['charts', { '#chart-albums p': 'Wrong album · 49 plays' }, /chart-albums/],
   ['charts', { '#chart-tracks strong': 'Wrong track' }, /chart-tracks/],
   ['charts', { '#chart-artists p': 'Artist · 5 plays' }, /chart-artists/],
