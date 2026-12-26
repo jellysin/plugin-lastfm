@@ -10,7 +10,7 @@ permissions:
   contents: read
 env:
   # Engine the local Praetor hooks install and run (.config/lefthook/engine.sh).
-  PRAETOR_REF: "ca34570158393c93e87a8c5d1bd57dab26d8174a"
+  PRAETOR_REF: "fbb018c892bdf3f7868b52e64b2862b8da030ae2"
 # A newer push replaces an older run only on a pull request. Main pushes,
 # dispatches and calls get a group of their own (the run id), so neither a
 # newer merge nor a queued third run cancels them and every merge keeps its
