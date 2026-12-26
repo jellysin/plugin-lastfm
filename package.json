@@ -14,10 +14,10 @@
     "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.1",
     "eslint": "10.17.0",
-    "globals": "17.15.0",
+    "globals": "17.15.1",
     "typescript": "7.1.2"
   },
   "overrides": {
-    "minimatch": "11.0.19"
+    "minimatch": "11.0.22"
   }
 }
