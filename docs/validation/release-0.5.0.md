@@ -91,9 +91,9 @@ after it and after each restart, but not the requests themselves:
    this request installed version 0.5.0.0, which the server then listed with status
    `Restart` (query values URL-encoded in the request):
 
-   ```text
-   POST /Packages/Installed/JellySin%20Last.fm?assemblyGuid=2034650d-a290-4a16-b195-89fb44cfb932&version=0.5.0.0&repositoryUrl=https://raw.githubusercontent.com/jellysin/repo/main/manifest.json
-   ```
+    ```text
+    POST /Packages/Installed/JellySin%20Last.fm?assemblyGuid=2034650d-a290-4a16-b195-89fb44cfb932&version=0.5.0.0&repositoryUrl=https://raw.githubusercontent.com/jellysin/repo/main/manifest.json
+    ```
 
 3. After each of two restarts `GET /Plugins` listed `JellySin Last.fm` 0.5.0.0, and only
    that version, as `Active`.

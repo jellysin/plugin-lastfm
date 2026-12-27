@@ -95,7 +95,7 @@ reached the server over `http`; return accepted; finished, connected. One accoun
 was stored. Last.fm therefore sent the browser back to an address it cannot reach
 itself. That trial delivered no scrobble; no listen was played in it.
 The [API terms review](lastfm-api.md) records the storage,
-attribution and display requirements. The [optional clarification enquiry](lastfm-permission-request.md)
+attribution and display requirements. The [optional clarification enquiry](https://github.com/jellysin/plugin-lastfm/blob/main/docs/lastfm-permission-request.md)
 is not sent, by decision of 2026-10-12; no separate written approval has been obtained or is implied by these
 tests. Account connection uses the registered application's documented API flow.
 
@@ -384,7 +384,7 @@ came since the last run, or a folder was removed, the run matches every loved tr
 line that begins `The library changed more than`. A new love or a removal on Last.fm changes
 page 1, so the next run reads the whole collection again. The server keeps this in
 memory only, for at most 24 hours, 8 users and 10,000 tracks per user, and a
-restart discards it. The [benchmarks](../benchmarks/README.md#favourite-synchronization)
+restart discards it. The [benchmarks](https://github.com/jellysin/plugin-lastfm/blob/main/benchmarks/README.md#favourite-synchronization)
 show what it changes.
 
 A run that finishes writes one line at information level:
@@ -453,9 +453,11 @@ oldest previously used tracks fill the remainder so the playlist never shrinks.
 
 ## Library and clients
 
-The plugin writes no Last.fm metadata, tags or artwork into the Jellyfin library and
-adds no entry to a library's provider settings. Jellyfin's own similar-item rows are
-unchanged. Personal history and recommendations use user-scoped state.
+When enabled for a music library, the Last.fm metadata providers can add
+artist biographies, album wikis and release dates to Jellyfin. They leave
+MusicBrainz IDs and artwork unchanged. See [metadata settings](guide.md#what-metadata-needs).
+Jellyfin's own similar-item rows are unchanged. Personal history and
+recommendations use user-scoped state.
 
 Use the browser dashboard for account management, insights and external discovery.
 Jellyfin's plugin administration page is administrator-only. Native client support

@@ -1,0 +1,108 @@
+# Documentation site, published by .github/workflows/pages.yml.
+# Build: python3 -m venv build/docs-venv && build/docs-venv/bin/pip install
+# --require-hashes -r .config/docs/requirements.txt && build/docs-venv/bin/mkdocs build --strict
+site_name: JellySin Last.fm
+site_url: https://jellysin.github.io/plugin-lastfm/
+site_description: Last.fm scrobbling, favourites, insights, discovery and playlists for Jellyfin 12.
+# No repo_url: with it, the theme asks api.github.com for repository facts from
+# every reader's browser. The navigation links the repository instead.
+copyright: 'Code EUPL-1.2, documentation CC-BY-SA-4.0. Last.fm data keeps its own terms. <a href="https://github.com/jellysin/plugin-lastfm/blob/main/REUSE.toml">Licences by file</a>'
+docs_dir: docs
+site_dir: build/site
+
+theme:
+  name: material
+  custom_dir: .config/docs/overrides
+  # Colours and fonts come from docs/stylesheets/site.css. `font: false` stops
+  # the runtime font download; the site serves Inter and JetBrains Mono itself.
+  font: false
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+  icon:
+    logo: material/music-note
+
+plugins:
+  - search
+
+# Mermaid fences are not configured: Material loads that library from a third
+# party. Figures on the site are SVG files from docs/assets/.
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      pygments_lang_class: true
+
+extra_css:
+  - stylesheets/site.css
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/jellysin/plugin-lastfm
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+    absolute_links: warn
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn
+
+# An unsent draft kept in the repository as a record; it is no page for readers.
+exclude_docs: |
+  /lastfm-permission-request.md
+
+not_in_nav: |
+  /adr/0*.md
+  /validation/release-*.md
+
+nav:
+  - Home: index.md
+  - Get started:
+      - Install and connect: get-started.md
+      - Move from an older plugin: migration.md
+  - Guide:
+      - Use the features: guide.md
+      - Accounts, privacy and recovery: operations.md
+      - Offline plays: offline-scrobbles.md
+  - Reference:
+      - Architecture: architecture.md
+      - Where it appears in Jellyfin: jellyfin-integration.md
+      - Last.fm API: lastfm-api.md
+      - Decisions: adr/README.md
+  - Status:
+      - Status and roadmap: status.md
+      - Release readiness: release-readiness.md
+      - Acceptance criteria: acceptance.md
+      - Validation record: validation.md
+  - GitHub: https://github.com/jellysin/plugin-lastfm

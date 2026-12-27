@@ -27,9 +27,10 @@ available. The narrow host-registration boundary, fresh-row reads and fail-close
 behavior are documented in [ADR 0001](adr/0001-native-userdata-coordination.md).
 
 The plugin provides remote metadata providers for music artists (`LastfmArtistProvider`)
-and albums (`LastfmAlbumProvider`), writing biographies, wikis, album release dates, and
-MusicBrainz IDs into Jellyfin's library database. It offers Jellyfin no image,
-external-link or similarity provider. Similarity and discovery are answered for one user
+and albums (`LastfmAlbumProvider`), writing biographies, wikis and album release dates
+into Jellyfin's library database. MusicBrainz IDs already on an item are used for the
+query and never written back. `LastfmExternalUrlProvider` adds Last.fm links to artist
+and album pages. The plugin offers Jellyfin no image or similarity provider. Similarity and discovery are answered for one user
 at a time by the plugin's own service and its generated playlists.
 
 ## HTTP surface

@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 260" role="img" aria-labelledby="how-title how-desc">
+  <title id="how-title">How a play reaches Last.fm</title>
+  <desc id="how-desc">A playback report passes through observed listening into a bounded durable queue and out to Last.fm, with a retry path back to the bounded durable queue when delivery is delayed.</desc>
+
+  <!-- Nodes -->
+  <rect x="16" y="36" width="164" height="92" rx="10" fill="#06b6d4" fill-opacity="0.15" stroke="#06b6d4" stroke-width="2" />
+  <rect x="216" y="36" width="172" height="92" rx="10" fill="#3b82f6" fill-opacity="0.15" stroke="#3b82f6" stroke-width="2" />
+  <rect x="424" y="36" width="188" height="92" rx="10" fill="#8b5cf6" fill-opacity="0.16" stroke="#8b5cf6" stroke-width="2" />
+  <rect x="648" y="36" width="156" height="92" rx="10" fill="#e2e8f0" fill-opacity="0.06" stroke="#94a3b8" stroke-width="2" />
+
+  <!-- Forward arrows ending at exact box edges -->
+  <line x1="180" y1="82" x2="207" y2="82" stroke="#06b6d4" stroke-width="2" />
+  <polygon points="206,76.5 216,82 206,87.5" fill="#06b6d4" />
+
+  <line x1="388" y1="82" x2="415" y2="82" stroke="#3b82f6" stroke-width="2" />
+  <polygon points="414,76.5 424,82 414,87.5" fill="#3b82f6" />
+
+  <line x1="612" y1="82" x2="639" y2="82" stroke="#8b5cf6" stroke-width="2" />
+  <polygon points="638,76.5 648,82 638,87.5" fill="#8b5cf6" />
+
+  <!-- Retry path from Last.fm bottom edge (726, 128) back to queue bottom edge (518, 128) -->
+  <path d="M 726 128 L 726 180 Q 726 190 716 190 L 528 190 Q 518 190 518 180 L 518 137" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-dasharray="6 4" />
+  <polygon points="512.5,138 518,128 523.5,138" fill="#8b5cf6" />
+
+  <!-- Labels (all >= 15 units, none crossing lines) -->
+  <g font-family="Inter, ui-sans-serif, sans-serif" fill="#e2e8f0" text-anchor="middle">
+    <text x="98" y="76" font-size="16" font-weight="600">Playback</text>
+    <text x="98" y="99" font-size="16" font-weight="600">report</text>
+
+    <text x="302" y="76" font-size="16" font-weight="600">Observed</text>
+    <text x="302" y="99" font-size="16" font-weight="600">listening</text>
+
+    <text x="518" y="76" font-size="16" font-weight="600">Bounded durable</text>
+    <text x="518" y="99" font-size="16" font-weight="600">queue</text>
+
+    <text x="726" y="88" font-size="16" font-weight="600">Last.fm</text>
+
+    <text x="622" y="220" font-size="15">Retry path back</text>
+  </g>
+</svg>

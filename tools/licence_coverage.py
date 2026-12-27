@@ -29,7 +29,7 @@ FIRST_PARTY = (
     ".standards-baseline.json", ".standards.lock", ".standards.yaml", "Directory.Build.props",
     "JellySin.Plugin.Lastfm.sln", "Makefile", "REUSE.toml", "SonarLint.xml", "eslint.config.mjs",
     "global.json",
-    "lefthook.yml", "opencode.json", "package-lock.json", "package.json", "playwright.config.mjs",
+    "lefthook.yml", "mkdocs.yml", "opencode.json", "package-lock.json", "package.json", "playwright.config.mjs",
     "plugin.json", "release-please-config.json", "renovate.json", "runtime-dependencies.json",
     "tsconfig.json", "version.txt",
     ".agents/**", ".claude/**", ".codex/**", ".config/**", ".continue/**", ".devcontainer/**",

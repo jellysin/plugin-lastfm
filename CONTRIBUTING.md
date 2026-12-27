@@ -35,6 +35,18 @@ python tools/coverage.py build/coverage
 python -m unittest discover -s tests/python
 ```
 
+To build and check the documentation site locally, install the hash-pinned site
+generator into `build/docs-venv`, run a strict MkDocs build, and run
+`tools/site_check.py`:
+
+```sh
+python3 -m venv build/docs-venv
+build/docs-venv/bin/pip install --require-hashes -r .config/docs/requirements.txt
+build/docs-venv/bin/mkdocs build --strict
+python3 tools/site_check.py --self-test
+python3 tools/site_check.py build/site
+```
+
 CI also audits npm/NuGet dependencies, checks repository policy and Action pins,
 runs actionlint and Gitleaks, packages the DLL, and exercises real Jellyfin 12
 containers, the oldest supported (`12.4`) and the newest, through `tools/smoke.py`
