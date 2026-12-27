@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import console
-from site_check_cases import CSP_HEAD
+from site_check_cases import CSP_HEAD, XHTML_HEAD
 import tools.site_check as site_check
 from tools.site_check import Finding, SiteCheckError, check_site, main
 
@@ -139,7 +139,8 @@ class DirectoryAndCliTests(unittest.TestCase):
                 (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
                 planted = "a { background: url(//cdn.example.invalid/a); }"
                 if suffix in {"html", "htm", "xhtml", "xht"}:
-                    planted = f"{CSP_HEAD}<svg><style>{planted}</style></svg>"
+                    prefix = XHTML_HEAD if suffix in {"xhtml", "xht"} else CSP_HEAD
+                    planted = f"{prefix}<svg><style>{planted}</style></svg>"
                 elif suffix != "css":
                     planted = f"<svg><style>{planted}</style></svg>"
                 (site / f"extra.{suffix}").write_text(planted, encoding="utf-8")

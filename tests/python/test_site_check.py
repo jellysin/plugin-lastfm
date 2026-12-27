@@ -18,6 +18,7 @@ from site_check_cases import (
     REAL_FILE_CSS_CHARREF_CASES,
     REAL_FILE_PAGE_POLICY_CASES,
     SITE_CSP,
+    XHTML_HEAD,
 )
 import tools.site_check as site_check
 from tools.site_check import Finding, is_external_url, scan_css, scan_html
@@ -199,6 +200,68 @@ class HtmlAndCssScanTests(unittest.TestCase):
                     unsafe = page.replace("default-src 'self'", "default-src *")
                     self.assertIn(Finding(name, "refused Content-Security-Policy source default-src *"), scan_html(name, unsafe))
 
+    def test_prefixed_url_function_cannot_hide_following_rule(self):
+        target = "https://cdn.example.invalid/visible.png"
+        for name in ("x-url", r"\61 url", "ñurl", "#url", "@url"):
+            with self.subTest(name=name):
+                css = 'a { --x: ' + name + '(a ") /*"); } b { background: url("' + target + '"); } /* */'
+                self.assertIn(Finding("site.css", f"external css {target}"), scan_css("site.css", css))
+
+    def test_svg_comment_does_not_hide_later_attribute_targets(self):
+        url = "https://cdn.example.invalid/visible"
+        for tag, name, value in (
+            ("img", "srcset", f"data:image/svg+xml,<!-- 1w, {url} 2000w"),
+            ("link", "imagesrcset", f"data:image/svg+xml,<!-- 1w, {url} 2000w"),
+            ("a", "ping", f"data:image/svg+xml,<!-- {url}"),
+            ("body", "onload", f"'data:image/svg+xml,<!--'; import('{url}')"),
+            ("widget", "unknown", f"data:image/svg+xml,<!-- {url} -->"),
+        ):
+            with self.subTest(name=name):
+                page = CSP_HEAD + f'<{tag} {name}="{value}">'
+                self.assertIn(Finding("index.html", f"external {tag} {name} {value}"), scan_html("index.html", page))
+
+    def test_markup_inside_foreign_style_and_script_is_refused(self):
+        for root in ("svg", "math"):
+            for tag in ("style", "script"):
+                with self.subTest(root=root, tag=tag):
+                    body = '<br><meta http-equiv="refresh" content="0; url=/elsewhere">'
+                    page = CSP_HEAD + f"</head><body><{root}><{tag}>/* {body} */</{tag}></{root}>"
+                    self.assertIn(Finding("index.html", f"refused embedded markup in {tag}"),
+                                  scan_html("index.html", page))
+
+    def test_raw_comments_and_processing_instructions_do_not_end_scans_early(self):
+        for name in ("figure.svg", "page.xhtml", "page.xht", "index.html"):
+            prefix = "" if name.endswith(".svg") else (CSP_HEAD if name.endswith(".html") else XHTML_HEAD)
+            for tag in ("style", "script"):
+                for start, end in (("<!--", "-->"), ("<?pi", "?>")):
+                    with self.subTest(name=name, tag=tag, start=start):
+                        markup = f"<svg><{tag}>{start} </{tag}> {end}x</{tag}></svg>"
+                        self.assertTrue(scan_html(name, prefix + markup))
+
+    def test_nested_prefixed_raw_tag_cannot_hide_a_later_import(self):
+        nested = '<s:style><s:script>x</s:script>@import "//cdn.example.invalid/n.css";</s:style>'
+        self.assertIn(Finding("figure.svg", "refused nested script in style"), scan_html("figure.svg", nested))
+
+    def test_xhtml_requires_the_default_namespace_on_the_root(self):
+        for name in ("page.xhtml", "page.xht"):
+            for attr in ("", ' xmlns="wrong"', ' XMLNS="http://www.w3.org/1999/xhtml"'):
+                with self.subTest(name=name, attr=attr):
+                    page = XHTML_HEAD.replace(' xmlns="http://www.w3.org/1999/xhtml"', attr)
+                    self.assertIn(Finding(name, "missing XHTML namespace"), scan_html(name, page))
+
+    def test_stylesheet_processing_instructions_are_rejected(self):
+        for href in ("&#104;ttps://cdn.example.invalid/x", "data:text/css;base64,YQ==", "blob:x"):
+            with self.subTest(href=href):
+                page = f'<?xml-stylesheet type="text/css" href="{href}"?><svg/>'
+                self.assertTrue(scan_html("figure.svg", page))
+
+    def test_namespaced_active_attributes_and_refresh_impostors_are_checked(self):
+        page = '<svg xmlns:x="http://www.w3.org/1999/xlink"><script x:href="data:,x"/></svg>'
+        self.assertIn(Finding("figure.svg", "refused script x:href data:,x"), scan_html("figure.svg", page))
+        div = '<div http-equiv="refresh" content="https://cdn.example.invalid/x">'
+        self.assertIn(Finding("index.html", "external div content https://cdn.example.invalid/x"),
+                      scan_html("index.html", CSP_HEAD + div))
+
     def test_allows_clean_css_comments_local_urls_and_svg_data_namespace(self):
         css = "\n".join([
             "/* Licence: https://scripts.sil.org/OFL and //cdn.example.invalid */",
@@ -235,21 +298,25 @@ class HtmlAndCssScanTests(unittest.TestCase):
         style = "<svg><style>%s</style></svg>"
         address = "//cdn.example.invalid/a"
         for name in ("figure.svg", "page.xhtml", "page.xht"):
-            prefix = "" if name.endswith(".svg") else CSP_HEAD
+            prefix = "" if name.endswith(".svg") else XHTML_HEAD
             for body in (f"<![CDATA[a {{ fill: url({address}); }}]]>", "a { fill: url(&#47;/cdn.example.invalid/a); }"):
                 with self.subTest(name=name, body=body):
                     self.assertEqual([Finding(name, f"external css {address}")], scan_html(name, prefix + (style % body)))
         prefixed = f"<s:svg><s:style><![CDATA[a {{ fill: url({address}); }}]]></s:style></s:svg>"
         self.assertEqual([Finding("figure.svg", f"external css {address}")], scan_html("figure.svg", prefixed))
         nested = '<svg><s:style>@import "//cdn.example.invalid/n.css";<s:script>x</s:script></s:style></svg>'
-        self.assertEqual([Finding("figure.svg", "external css //cdn.example.invalid/n.css")], scan_html("figure.svg", nested))
+        self.assertCountEqual(
+            [Finding("figure.svg", "external css //cdn.example.invalid/n.css"),
+             Finding("figure.svg", "refused nested script in style")],
+            scan_html("figure.svg", nested),
+        )
         self.assertEqual([], scan_html("figure.svg", "<svg><style/><script/></svg>"))
         entity = '<!DOCTYPE svg [<!ENTITY a "text">]><svg/>'
         self.assertEqual([Finding("figure.svg", "refused entity declaration")], scan_html("figure.svg", entity))
 
     def test_xml_cdata_cannot_hide_a_closing_tag_from_the_scanner(self):
         for name in ("figure.svg", "page.xhtml", "page.xht"):
-            prefix = "" if name.endswith(".svg") else CSP_HEAD
+            prefix = "" if name.endswith(".svg") else XHTML_HEAD
             for tag in ("style", "script"):
                 with self.subTest(name=name, tag=tag):
                     body = f"<svg><{tag}><![CDATA[/* </{tag}> */ x]]></{tag}></svg>"

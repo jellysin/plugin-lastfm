@@ -266,9 +266,11 @@ JellySin Last.fm**.
 - External links need only an enabled plugin and non-empty names (plus an album
   artist on albums); they need no user connection and no API key.
 - Remote metadata fetching needs a usable server Last.fm application (included
-  in release builds) and **Last.fm** enabled on the library. On a library that
-  already has saved metadata downloader selections, newly installed providers
-  stay off until an administrator ticks **Last.fm** and refreshes metadata; see
+  in release builds). If a library has saved downloader selections for the
+  item type, enable **Last.fm** there and refresh metadata. Without saved
+  selections, Jellyfin runs every remote provider the server allows.
+  Artists derived from tags without their own folder use every remote
+  provider. See
   [Last.fm API boundaries](lastfm-api.md#metadata-providers-and-stored-data).
 
 ### Limits of metadata

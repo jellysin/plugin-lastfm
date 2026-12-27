@@ -9,6 +9,7 @@ SITE_CSP = (
 )
 CSP_META = f'<meta http-equiv="Content-Security-Policy" content="{SITE_CSP}">'
 CSP_HEAD = f"<!doctype html><html><head>{CSP_META}"
+XHTML_HEAD = '<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head>' + CSP_META[:-1] + "/>"
 NOT_FIRST_CSP = "Content-Security-Policy meta is not the first element of head"
 
 PLANTED_HTML_CASES = (

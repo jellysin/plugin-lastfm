@@ -37,7 +37,7 @@ TEXT_ATTRIBUTES = frozenset({"alt", "cite", "title", "value", "placeholder", "da
 TEXT_PREFIXES = ("aria-", "xmlns")
 # Elements that run or render the content of a data:, blob: or javascript: address.
 ACTIVE_ATTRIBUTES = {
-    "script": frozenset({"src", "href", "xlink:href"}),
+    "script": frozenset({"src", "href"}),
     "iframe": frozenset({"src"}),
     "frame": frozenset({"src"}),
     "object": frozenset({"data"}),
@@ -77,7 +77,7 @@ SITE_CSP = (
 
 HEAD_CSP_META = re.compile(
     r"\A[ \t\r\n\f]*+(?i:<!doctype html>)[ \t\r\n\f]*+"
-    r'<html(?:[ \t\r\n\f]++[a-zA-Z_:][a-zA-Z0-9:._-]*+="[^"<>]*+")*+[ \t\r\n\f]*+>'
+    r'(?P<root><html(?:[ \t\r\n\f]++[a-zA-Z_:][a-zA-Z0-9:._-]*+="[^"<>]*+")*+[ \t\r\n\f]*+>)'
     r"[ \t\r\n\f]*+<head>[ \t\r\n\f]*+"
     r'<meta http-equiv="Content-Security-Policy" content="(?P<policy>[^"<>]*+)"[ \t\r\n\f]*+/?>'
 )
@@ -105,10 +105,13 @@ CSS_URL_NAME = (
     r"(?:\\?l|\\0{0,4}[46]c[ \t\n]?)\("
 )
 CSS_ESCAPE_PATTERN = r"\\(?:[0-9a-f]{1,6}+[ \t\n]?+|.)"
+# Consume the whole name so the tail of a function like x-url( never
+# starts a bare URL. Hash and at-keyword tokens also consume their name.
+CSS_NAME = r"[@#]?(?:[a-z0-9_-]|[^\x00-\x7f]|" + CSS_ESCAPE_PATTERN + r")++"
 CSS_TOKEN = re.compile(
     r"(?P<comment>/\*.*?(?:\*/|\Z))"
     r"|(?P<name>" + CSS_URL_NAME + r""")(?P<bare>\s*+(?!["'])(?P<bare_body>(?:\\.|[^)\\])*+)\)?)"""
-    r"|(?P<escape>" + CSS_ESCAPE_PATTERN + r")"
+    r"|(?P<identifier>" + CSS_NAME + r")"
     r'|(?P<string>"(?P<dq>(?:' + CSS_ESCAPE_PATTERN + r'|[^"\\\n])*+)"?'
     r"|'(?P<sq>(?:" + CSS_ESCAPE_PATTERN + r"|[^'\\\n])*+)'?)",
     re.IGNORECASE | re.DOTALL,
@@ -192,8 +195,8 @@ PLANTED_NO_BASE_CSP_HTML = (
     "</head></html>"
 )
 PLANTED_NO_FORM_CSP_HTML = (
-    "<!doctype html><html><head>"
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; base-uri \'none\'">'
+    '<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head>'
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; base-uri \'none\'"/>'
     "</head></html>"
 )
 PLANTED_XHTML = '<!doctype html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head></html>'
@@ -281,9 +284,11 @@ def without_svg_text(value: str) -> str:
     return SVG_NAMESPACE.sub("", XML_COMMENT.sub("", value)) if SVG_DATA.match(value) else value
 
 
-def value_is_external(value: str) -> bool:
+def value_is_external(tag: str, name: str, value: str) -> bool:
     """True when an attribute value is, or contains, an external address."""
-    cleaned = without_svg_text(value)
+    # A data URI in a list or script must never hide the next target.
+    single_image = (tag, name) in {("img", "src"), ("image", "href"), ("image", "xlink:href")}
+    cleaned = without_svg_text(value) if single_image and value.lstrip().lower().startswith("data:") else value
     joined = re.sub(r"[\t\r\n]", "", cleaned)
     if is_external_url(cleaned) or any(
         next(embedded_urls(text), None) is not None for text in (cleaned, joined)
@@ -312,8 +317,8 @@ def plain_css_token(match: re.Match[str]) -> str:
     """Return a CSS comment as a space and any other token with its escapes decoded."""
     if match.group("comment") is not None:
         return " "
-    if match.group("escape") is not None:
-        return CSS_ESCAPE.sub(decode_css_escape, match.group("escape"))
+    if match.group("identifier") is not None:
+        return CSS_ESCAPE.sub(decode_css_escape, match.group("identifier"))
     if match.group("string") is not None:
         return without_svg_text(CSS_ESCAPE.sub(decode_css_escape, match.group("string")))
     return "url(" + without_svg_text(CSS_ESCAPE.sub(decode_css_escape, match.group("bare")))
@@ -340,8 +345,8 @@ def css_import_tokens(text: str) -> Iterator[tuple[str, str]]:
     for match in CSS_TOKEN.finditer(text):
         chunk.append(text[position:match.start()])
         position = match.end()
-        if match.group("escape") is not None:
-            chunk.append(CSS_ESCAPE.sub(decode_css_escape, match.group("escape")))
+        if match.group("identifier") is not None:
+            chunk.append(CSS_ESCAPE.sub(decode_css_escape, match.group("identifier")))
             continue
         if chunk:
             for word in CSS_WORD.finditer("".join(chunk)):
@@ -446,7 +451,8 @@ def refused_attribute(tag: str, name: str, attributes: dict[str, str]) -> str | 
         return value
     if (tag, name) == ("meta", "http-equiv") and value.strip().lower() == "refresh":
         return attributes.get("content", "")
-    if name in ACTIVE_ATTRIBUTES.get(tag, ()) and ACTIVE_START.match(IGNORED_IN_URL.sub("", value)):
+    local_name = name.rpartition(":")[2]
+    if local_name in ACTIVE_ATTRIBUTES.get(tag, ()) and ACTIVE_START.match(IGNORED_IN_URL.sub("", value)):
         return value
     return None
 
@@ -466,12 +472,17 @@ class HTMLScanner(HTMLParser):
         self.findings: list[Finding] = []
         self._raw_tag: str | None = None
         self._raw_chunks: list[str] = []
+        self._foreign_depth = 0
         self._csp_count = 0
         self._head_csp_matched = False
         if self.needs_csp:
             head_csp = HEAD_CSP_META.match(text)
             if head_csp is not None:
                 self._head_csp_matched = True
+                if self.is_xml and re.findall(r'\sxmlns="([^"]*)"', head_csp.group("root")) != [
+                    "http://www.w3.org/1999/xhtml"
+                ]:
+                    self._add("missing XHTML namespace")
                 for detail in check_csp_policy(head_csp.group("policy")):
                     self._add(detail)
 
@@ -481,6 +492,8 @@ class HTMLScanner(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         lower_tag = tag.lower()
         name = lower_tag.rpartition(":")[2]
+        if name in {"svg", "math"}:
+            self._foreign_depth += 1
         attributes = attribute_map(attrs)
         is_csp = (
             self.needs_csp
@@ -493,13 +506,15 @@ class HTMLScanner(HTMLParser):
                 self._add("duplicate Content-Security-Policy meta")
         if "mermaid" in attributes.get("class", "").lower().split():
             self._add(f"mermaid class on <{name}>")
-        refresh = attributes.get("http-equiv", "").strip().lower() == "refresh"
+        refresh = name == "meta" and attributes.get("http-equiv", "").strip().lower() == "refresh"
         for attribute in attributes:
             if (attribute == "content" and (refresh or is_csp)) or (is_csp and attribute == "http-equiv"):
                 continue
             self._check_attribute(name, attribute, attributes)
         if name in {"script", "style"}:
-            self._finish_raw()
+            if self._raw_tag is not None:
+                self._add(f"refused nested {name} in {self._raw_tag}")
+                self._finish_raw()
             self._raw_tag = name
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -517,7 +532,7 @@ class HTMLScanner(HTMLParser):
                 self._add(f"external {tag} style {shown(url)}")
             for target in css_data_imports(attributes[name]):
                 self._add(f"refused css import {shown(target)}")
-        elif not address_allowed(tag, name, attributes) and value_is_external(attributes[name]):
+        elif not address_allowed(tag, name, attributes) and value_is_external(tag, name, attributes[name]):
             self._add(f"external {tag} {name} {shown(attributes[name])}")
 
     def handle_data(self, data: str) -> None:
@@ -525,8 +540,11 @@ class HTMLScanner(HTMLParser):
             self._raw_chunks.append(data)
 
     def handle_pi(self, data: str) -> None:
-        for url in embedded_urls(data):
+        urls = list(embedded_urls(html.unescape(data)))
+        for url in urls:
             self._add(f"external processing instruction {shown(url)}")
+        if not urls and data.lower().startswith("xml-stylesheet"):
+            self._add("refused xml-stylesheet processing instruction")
 
     def handle_decl(self, decl: str) -> None:
         if "<!entity" in decl.lower():
@@ -540,7 +558,10 @@ class HTMLScanner(HTMLParser):
             self._add("refused marked section")
 
     def handle_endtag(self, tag: str) -> None:
-        if tag.lower().rpartition(":")[2] == self._raw_tag:
+        name = tag.lower().rpartition(":")[2]
+        if name in {"svg", "math"} and self._foreign_depth:
+            self._foreign_depth -= 1
+        if name == self._raw_tag:
             self._finish_raw()
 
     def _finish_raw(self) -> None:
@@ -550,8 +571,14 @@ class HTMLScanner(HTMLParser):
         # script data can keep a browser in the element beyond that point.
         if "<![CDATA[" in text and (not self.is_xml or text.rfind("<![CDATA[") > text.rfind("]]>")):
             self._add(f"refused CDATA in {self._raw_tag}")
-        if self._raw_tag == "script" and "<!--" in text:
-            self._add("refused HTML comment in script")
+        if "<!--" in text:
+            self._add(f"refused HTML comment in {self._raw_tag}")
+        if "<?" in text and (self.is_xml or self._foreign_depth):
+            self._add(f"refused processing instruction in {self._raw_tag}")
+        # Browsers can parse child tags in foreign style/script elements
+        # even where HTMLParser would return only CSS or JavaScript text.
+        if self._foreign_depth and not self.is_xml and re.search(r"<[A-Za-z]", text):
+            self._add(f"refused embedded markup in {self._raw_tag}")
         found: list[Finding] = []
         for reading in dict.fromkeys((text, html.unescape(text))):
             if self._raw_tag == "style":
