@@ -35,7 +35,6 @@ LINK_TARGETS = frozenset({"href", "xlink:href"})
 LINK_ELEMENTS = frozenset({"a", "area"})
 PASSIVE_RELS = frozenset({"canonical", "alternate", "next", "prev", "license", "author", "edit"})
 TEXT_ATTRIBUTES = frozenset({"alt", "cite", "title", "value", "placeholder", "data-clipboard-text"})
-TEXT_PREFIXES = ("aria-", "xmlns")
 # Elements that run or render the content of a data:, blob: or javascript: address.
 ACTIVE_ATTRIBUTES = {
     "script": frozenset({"src", "href"}),
@@ -104,7 +103,7 @@ SVG_DECLARATION = re.compile(
     r"""http://www\.w3\.org/(?:2000/svg|1999/xlink)(?=["']|%22|%27)""",
     re.IGNORECASE,
 )
-XML_COMMENT = re.compile(r"<!--(?:.*?-->|.*\Z)", re.DOTALL)
+XML_COMMENT = re.compile(r"<!--(?:(?!-->|<!--).)*+-->", re.DOTALL)
 # url( with each letter plain or as a CSS escape, after CSS input preprocessing.
 CSS_URL_NAME = (
     r"(?:\\?u|\\0{0,4}[57]5[ \t\n]?)"
@@ -436,16 +435,18 @@ def check_csp_policy(policy: str) -> list[str]:
 
 
 def attribute_map(attrs: list[tuple[str, str | None]]) -> dict[str, str]:
-    """Collect lowercased attributes, keeping the first occurrence as browsers do."""
+    """Keep the first value. HTMLParser already folds case, while Expat preserves distinct XML names."""
     mapped: dict[str, str] = {}
     for name, value in attrs:
-        mapped.setdefault(name.lower(), value or "")
+        mapped.setdefault(name, value or "")
     return mapped
 
 
 def address_allowed(tag: str, name: str, attributes: dict[str, str]) -> bool:
     """True where a web address is text or a link a reader follows."""
-    if name in TEXT_ATTRIBUTES or name.startswith(TEXT_PREFIXES):
+    if name == "xmlns" or name.startswith("xmlns:"):
+        return True
+    if name in TEXT_ATTRIBUTES or (name.startswith("aria-") and ":" not in name):
         return True
     if tag in LINK_ELEMENTS:
         return name in LINK_TARGETS
@@ -600,7 +601,7 @@ class HTMLScanner(HTMLParser):
         text = "".join(self._raw_chunks)
         # A foreign CDATA section can contain a literal HTML closing tag.
         if (not self.is_xml and "<![CDATA[" in text) or (
-            self.is_xml and self._raw_tag and f"</{self._raw_tag}" in text.lower()
+            self.is_xml and self._raw_tag and re.search(rf"</(?:[^\s<>:]+:)?{self._raw_tag}(?=[\s>])", text.lower())
         ):
             self._add(f"refused CDATA in {self._raw_tag}")
         if "<!--" in text:

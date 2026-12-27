@@ -322,6 +322,34 @@ class HtmlAndCssScanTests(unittest.TestCase):
         page = XHTML_HEAD + extra + "</head></html>"
         self.assertIn(Finding("page.xhtml", "duplicate Content-Security-Policy meta"), scan_html("page.xhtml", page))
 
+    def test_xml_attributes_are_case_sensitive(self):
+        for name, head, end in (
+            ("figure.svg", "<svg>", "</svg>"),
+            ("page.xhtml", XHTML_HEAD, "</head></html>"),
+            ("page.xht", XHTML_HEAD, "</head></html>"),
+        ):
+            for tag in (
+                '<image HREF="a.png" href="//cdn.example.invalid/x.png"/>',
+                '<script HREF="a.js" href="data:,x"/>',
+                '<script SRC="a.js" src="//cdn.example.invalid/x.js"/>',
+                '<link REL="canonical" rel="stylesheet" href="//cdn.example.invalid/x.css"/>',
+                '<meta HTTP-EQUIV="x" http-equiv="refresh" content="0; url=/"/>',
+                '<div STYLE="" style="background:url(//cdn.example.invalid/a)"/>',
+                '<pre CLASS="" class="mermaid"/>',
+                '<image xmlns:aria-x="http://www.w3.org/1999/xlink" aria-x:href="//cdn.example.invalid/a"/>',
+            ):
+                with self.subTest(name=name, tag=tag):
+                    self.assertTrue(scan_html(name, head + tag + end))
+            local = '<image HREF="a.png" href="b.png"/>'
+            self.assertEqual([], scan_html(name, head + local + end))
+
+    def test_svg_comment_must_close_before_skipping_its_text(self):
+        for ending in ("--%3E", ""):
+            with self.subTest(ending=ending):
+                image = f"data:image/svg+xml,<svg><!-- a {ending}<image href='https://cdn.example.invalid/i'/></svg>"
+                self.assertTrue(scan_html("index.html", CSP_HEAD + f'<img src="{image}">'))
+                self.assertTrue(scan_css("site.css", f'a{{mask:url("{image}")}}'))
+
     def test_allows_clean_css_comments_local_urls_and_svg_data_namespace(self):
         css = "\n".join([
             "/* Licence: https://scripts.sil.org/OFL and //cdn.example.invalid */",
