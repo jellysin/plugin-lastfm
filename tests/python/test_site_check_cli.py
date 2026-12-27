@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import console
-from site_check_cases import CSP_META
+from site_check_cases import CSP_HEAD
 import tools.site_check as site_check
 from tools.site_check import Finding, SiteCheckError, check_site, main
 
@@ -26,7 +26,7 @@ class DirectoryAndCliTests(unittest.TestCase):
         site = self.root / "site"
         (site / "assets").mkdir(parents=True)
         (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
-        (site / "legacy.htm").write_text(f"<!doctype html><head>{CSP_META}<title>ok</title></head>", encoding="utf-8")
+        (site / "legacy.htm").write_text(f"{CSP_HEAD}<title>ok</title></head></html>", encoding="utf-8")
         (site / "assets" / "site.css").write_text(site_check.CLEAN_CSS, encoding="utf-8")
         (site / "assets" / "icon.svg").write_text(
             '<svg xmlns="http://www.w3.org/2000/svg">'
@@ -44,7 +44,7 @@ class DirectoryAndCliTests(unittest.TestCase):
         (site / "assets").mkdir(parents=True)
         (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
         (site / "extra.htm").write_text(
-            f'{CSP_META}<img src="https://cdn.example.invalid/htm.png">',
+            f'{CSP_HEAD}<img src="https://cdn.example.invalid/htm.png">',
             encoding="utf-8",
         )
         (site / "assets" / "diagram.svg").write_text(
@@ -68,7 +68,7 @@ class DirectoryAndCliTests(unittest.TestCase):
         (site / "assets").mkdir(parents=True)
         (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
         (site / "guide" / "index.html").write_text(
-            f'{CSP_META}<pre class="mermaid">graph TD</pre><img src="//cdn.example.invalid/x.png">',
+            f'{CSP_HEAD}<pre class="mermaid">graph TD</pre><img src="//cdn.example.invalid/x.png">',
             encoding="utf-8",
         )
         (site / "assets" / "extra.css").write_text(
@@ -132,7 +132,7 @@ class DirectoryAndCliTests(unittest.TestCase):
                 (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
                 planted = "a { background: url(//cdn.example.invalid/a); }"
                 if suffix in {"html", "htm"}:
-                    planted = f"{CSP_META}<svg><style>{planted}</style></svg>"
+                    planted = f"{CSP_HEAD}<svg><style>{planted}</style></svg>"
                 elif suffix != "css":
                     planted = f"<svg><style>{planted}</style></svg>"
                 (site / f"extra.{suffix}").write_text(planted, encoding="utf-8")

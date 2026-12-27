@@ -1,12 +1,12 @@
-"""Refuse a built site whose pages, styles or figures load anything from another host.
+"""Refuse a built site whose HTML, styles or SVG figures load from another host.
 
-The check is an allow-list: a web address may stand only where a browser never loads it, such as
-the target of a link or a canonical address. Everywhere else it is a finding, also in an element
-or attribute this file does not know. Script files (.js) are not read; instead, every HTML page
-must carry a Content-Security-Policy meta tag before its first loading script, style or link so
-the browser itself refuses loads from any other host, including optional polyfills, Mermaid or
-repository lookups in the theme bundle, while allowing only same-origin resources, inline theme
-scripts and styles, and inline data: images.
+The check is an allow-list over HTML, XHTML, CSS and SVG files: a web address may stand only where
+a browser never loads it, such as the target of a link or a canonical address. Everywhere else it
+is a finding, also in an element or attribute this file does not know. Script files (.js) are not
+read. Every HTML page must carry a Content-Security-Policy meta tag as the first element of
+<head> so the browser refuses loads from other hosts on the page itself, while allowing same-origin
+files, inline theme scripts and styles, and inline data: images. A dedicated worker takes its
+policy from its own response headers, not from the page, so the search worker is not covered.
 """
 
 import argparse
@@ -41,10 +41,6 @@ ACTIVE_ATTRIBUTES = {
     "embed": frozenset({"src"}),
     "link": frozenset({"href"}),
 }
-HEAD_ELEMENTS = frozenset(
-    {"html", "head", "title", "base", "link", "style", "meta", "script", "noscript", "template"}
-)
-HEAD_CONTAINERS = frozenset({"noscript", "template"})
 CSP_DIRECTIVES = frozenset({
     "base-uri",
     "child-src",
@@ -75,6 +71,12 @@ SITE_CSP = (
     "object-src 'none'; base-uri 'none'; form-action 'self'"
 )
 
+HEAD_CSP_META = re.compile(
+    r"\A[ \t\r\n\f]*+(?i:<!doctype html>)[ \t\r\n\f]*+"
+    r'<html(?:[ \t\r\n\f]++[a-zA-Z_:][a-zA-Z0-9:._-]*+="[^"<>]*+")*+[ \t\r\n\f]*+>'
+    r"[ \t\r\n\f]*+<head>[ \t\r\n\f]*+"
+    r'<meta http-equiv="Content-Security-Policy" content="(?P<policy>[^"<>]*+)">'
+)
 CSP_SPACE = re.compile(r"[ \t\r\n\f]+")
 IGNORED_IN_URL = re.compile(r"[\x00-\x20]+")
 EXTERNAL_START = re.compile(r"(?:https?|wss?|ftp):|//", re.IGNORECASE)
@@ -106,13 +108,13 @@ CSS_TOKEN = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 CSS_ESCAPE = re.compile(r"\\(?:([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?|(\r\n|[\n\r\f])|(.))", re.IGNORECASE)
-CSS_WORD = re.compile(r"@[\w-]+|[\w-]+\(|[^\s]", re.IGNORECASE)
+CSS_WORD = re.compile(r"@[\w-]++|[\w-]++\(?|[^\s]")
 
 CLEAN_HTML = f"""<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="{SITE_CSP}">
+  <meta charset="utf-8">
   <link rel="canonical" href="https://jellysin.github.io/plugin-lastfm/">
   <link rel="stylesheet" href="assets/site.css">
   <link rel="icon" href="assets/favicon.svg">
@@ -162,11 +164,19 @@ PLANTED_HTML = """<!doctype html>
 """
 
 PLANTED_LATE_CSP_HTML = (
-    '<head><link rel="stylesheet" href="assets/site.css">'
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'"></head>'
+    '<!doctype html><html><head><link rel="stylesheet" href="assets/site.css">'
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'"></head></html>'
 )
-PLANTED_WIDE_CSP_HTML = '<head><meta http-equiv="Content-Security-Policy" content="default-src \'self\' https:"></head>'
-PLANTED_NO_DEFAULT_CSP_HTML = '<head><meta http-equiv="Content-Security-Policy" content="script-src \'self\'"></head>'
+PLANTED_WIDE_CSP_HTML = (
+    "<!doctype html><html><head>"
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' https:">'
+    "</head></html>"
+)
+PLANTED_NO_DEFAULT_CSP_HTML = (
+    "<!doctype html><html><head>"
+    '<meta http-equiv="Content-Security-Policy" content="script-src \'self\'">'
+    "</head></html>"
+)
 
 PLANTED_CSS = r"""
 body { background-image: u\72l(http://cdn.example.invalid/bg.png?x=1); }
@@ -210,7 +220,7 @@ EXPECTED_PLANTED = (
     Finding("index.html", "refused iframe srcdoc text"),
     Finding("index.html", "mermaid class on <pre>"),
     Finding("index.html", "missing Content-Security-Policy meta"),
-    Finding("late.html", "late Content-Security-Policy meta"),
+    Finding("late.html", "Content-Security-Policy meta is not the first element of head"),
     Finding("wide.html", "refused Content-Security-Policy source default-src https:"),
     Finding("without-default.htm", "Content-Security-Policy without default-src"),
 )
@@ -385,16 +395,6 @@ def attribute_map(attrs: list[tuple[str, str | None]]) -> dict[str, str]:
     return mapped
 
 
-def is_loading_element(tag: str, attributes: dict[str, str]) -> bool:
-    """True when Content-Security-Policy must already stand before this element."""
-    if tag in {"script", "style"}:
-        return True
-    if tag == "link":
-        rels = set(attributes.get("rel", "").lower().split())
-        return not (bool(rels) and rels <= PASSIVE_RELS and "imagesrcset" not in attributes)
-    return False
-
-
 def address_allowed(tag: str, name: str, attributes: dict[str, str]) -> bool:
     """True where a web address is text or a link a reader follows."""
     if name in TEXT_ATTRIBUTES or name.startswith(TEXT_PREFIXES):
@@ -425,7 +425,7 @@ class HTMLScanner(HTMLParser):
     # Inside SVG a browser reads elements in <title>, so none is taken as plain text here.
     RCDATA_CONTENT_ELEMENTS = ()
 
-    def __init__(self, source: str) -> None:
+    def __init__(self, source: str, text: str) -> None:
         super().__init__(convert_charrefs=True)
         self.source = source
         lower_source = source.lower()
@@ -435,58 +435,37 @@ class HTMLScanner(HTMLParser):
         self._raw_tag: str | None = None
         self._raw_chunks: list[str] = []
         self._csp_count = 0
-        self._saw_load = False
-        self._past_head = False
-        self._head_containers = 0
+        self._head_csp_matched = False
+        if self.needs_csp:
+            head_csp = HEAD_CSP_META.match(text)
+            if head_csp is not None:
+                self._head_csp_matched = True
+                for detail in check_csp_policy(head_csp.group("policy")):
+                    self._add(detail)
 
     def _add(self, detail: str) -> None:
         self.findings.append(Finding(self.source, detail))
-
-    def _check_csp_meta(self, attributes: dict[str, str]) -> None:
-        self._csp_count += 1
-        if self.needs_csp and self._csp_count > 1:
-            self._add("duplicate Content-Security-Policy meta")
-        if self.needs_csp and (self._saw_load or self._past_head or self._head_containers > 0):
-            self._add("late Content-Security-Policy meta")
-        if "content" not in attributes:
-            self._add("Content-Security-Policy without default-src")
-            return
-        for detail in check_csp_policy(attributes["content"]):
-            self._add(detail)
-
-    def _handle_csp_tag(self, lower_tag: str, attributes: dict[str, str]) -> tuple[bool, bool]:
-        http_equiv = attributes.get("http-equiv", "")
-        is_csp = lower_tag == "meta" and http_equiv.lower() == "content-security-policy"
-        is_padded = (
-            lower_tag == "meta"
-            and not is_csp
-            and http_equiv.strip().lower() == "content-security-policy"
-        )
-        if is_padded:
-            self._add(f"refused meta http-equiv {shown(http_equiv)}")
-        elif is_csp:
-            self._check_csp_meta(attributes)
-        return is_csp, is_padded
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         lower_tag = tag.lower()
         name = lower_tag.rpartition(":")[2]
         attributes = attribute_map(attrs)
-        if name not in HEAD_ELEMENTS:
-            self._past_head = True
-        is_csp, is_padded = self._handle_csp_tag(lower_tag, attributes)
+        is_csp = (
+            self.needs_csp
+            and lower_tag == "meta"
+            and attributes.get("http-equiv", "").strip().lower() == "content-security-policy"
+        )
+        if is_csp:
+            self._csp_count += 1
+            if self._csp_count > 1:
+                self._add("duplicate Content-Security-Policy meta")
         if "mermaid" in attributes.get("class", "").lower().split():
             self._add(f"mermaid class on <{name}>")
         refresh = attributes.get("http-equiv", "").strip().lower() == "refresh"
-        skip_content = refresh or is_csp or is_padded
         for attribute in attributes:
-            if (skip_content and attribute == "content") or (is_padded and attribute == "http-equiv"):
+            if (attribute == "content" and (refresh or is_csp)) or (is_csp and attribute == "http-equiv"):
                 continue
             self._check_attribute(name, attribute, attributes)
-        if is_loading_element(name, attributes):
-            self._saw_load = True
-        if name in HEAD_CONTAINERS:
-            self._head_containers += 1
         if name in {"script", "style"}:
             self._finish_raw()
             self._raw_tag = name
@@ -529,13 +508,8 @@ class HTMLScanner(HTMLParser):
             self._add("refused marked section")
 
     def handle_endtag(self, tag: str) -> None:
-        name = tag.lower().rpartition(":")[2]
-        if name == self._raw_tag:
+        if tag.lower().rpartition(":")[2] == self._raw_tag:
             self._finish_raw()
-        if name == "head":
-            self._past_head = True
-        elif name in HEAD_CONTAINERS and self._head_containers > 0:
-            self._head_containers -= 1
 
     def _finish_raw(self) -> None:
         # Character references count in XML and in SVG inside HTML, so both readings are scanned.
@@ -556,14 +530,17 @@ class HTMLScanner(HTMLParser):
     def finish(self) -> list[Finding]:
         self.close()
         self._finish_raw()
-        if self.needs_csp and self._csp_count == 0:
-            self._add("missing Content-Security-Policy meta")
+        if self.needs_csp and not self._head_csp_matched:
+            if self._csp_count == 0:
+                self._add("missing Content-Security-Policy meta")
+            else:
+                self._add("Content-Security-Policy meta is not the first element of head")
         return self.findings
 
 
 def scan_html(source: str, text: str) -> list[Finding]:
     """Return the findings of one HTML or SVG document."""
-    scanner = HTMLScanner(source)
+    scanner = HTMLScanner(source, text)
     scanner.feed(text)
     return scanner.finish()
 

@@ -7,9 +7,11 @@ import time
 import unittest
 
 from site_check_cases import (
+    CSP_HEAD,
     CSP_META,
     DATA_IMPORT_CASES,
     PLANTED_CSP_POLICY_CASES,
+    PLANTED_CSP_POSITION_CASES,
     PLANTED_CSS_CASES,
     PLANTED_HTML_CASES,
     SITE_CSP,
@@ -96,7 +98,7 @@ class HtmlAndCssScanTests(unittest.TestCase):
     def test_each_planted_html_case_produces_its_expected_finding(self):
         for label, snippet, expected in PLANTED_HTML_CASES:
             with self.subTest(case=label):
-                self.assertEqual([expected], scan_html("index.html", CSP_META + snippet))
+                self.assertEqual([expected], scan_html("index.html", CSP_HEAD + snippet))
 
     def test_each_planted_css_case_produces_its_expected_finding(self):
         for label, css, expected in PLANTED_CSS_CASES:
@@ -109,11 +111,11 @@ class HtmlAndCssScanTests(unittest.TestCase):
             with self.subTest(surface="css", case=label):
                 self.assertEqual([Finding("site.css", expected_detail)], scan_css("site.css", combined))
             with self.subTest(surface="style-tag", case=label):
-                page = f"<head>{CSP_META}<style>{combined}</style></head>"
+                page = f"{CSP_HEAD}<style>{combined}</style></head></html>"
                 self.assertEqual([Finding("index.html", expected_detail)], scan_html("index.html", page))
             with self.subTest(surface="style-attr", case=label):
                 escaped = html.escape(combined, quote=True)
-                page = f'<head>{CSP_META}</head><body><div style="{escaped}"></div></body>'
+                page = f'{CSP_HEAD}</head><body><div style="{escaped}"></div></body></html>'
                 self.assertEqual([Finding("index.html", expected_detail)], scan_html("index.html", page))
         svg_style = "<svg><style>@import 'data&#58;text/css,body{}';</style></svg>"
         self.assertEqual(
@@ -123,8 +125,11 @@ class HtmlAndCssScanTests(unittest.TestCase):
 
     def test_allows_clean_html_links_meta_allowed_attrs_and_material_scripts(self):
         page = f"""<!doctype html>
-        <html lang="en">
-        <head>
+<html lang="en" class="no-js">
+  <head>
+    
+  {CSP_META}
+          <meta charset="utf-8">
           <link rel="canonical" href="https://jellysin.github.io/plugin-lastfm/guide/">
           <link rel="alternate" href="https://jellysin.github.io/plugin-lastfm/feed.xml">
           <link rel="next" href="https://jellysin.github.io/plugin-lastfm/status/">
@@ -132,7 +137,6 @@ class HtmlAndCssScanTests(unittest.TestCase):
           <link rel="license" href="https://jellysin.github.io/plugin-lastfm/license/">
           <link rel="author" href="https://github.com/jellysin">
           <link rel="edit" href="https://github.com/jellysin/plugin-lastfm/edit/main/docs/">
-          {CSP_META}
           <meta property="og:url" content="https://jellysin.github.io/plugin-lastfm/">
           <meta property="og:image" content="https://jellysin.github.io/plugin-lastfm/b.png">
           <link rel="stylesheet" href="../assets/stylesheets/main.css">
@@ -190,13 +194,13 @@ class HtmlAndCssScanTests(unittest.TestCase):
         self.assertEqual([], scan_css("site.css", css))
 
     def test_duplicate_attribute_keeps_first_browser_value_and_checks_past_256(self):
-        first = CSP_META + '<script src="https://cdn.example.invalid/first.js" src="assets/s.js"></script>'
+        first = CSP_HEAD + '<script src="https://cdn.example.invalid/first.js" src="assets/s.js"></script>'
         self.assertEqual(
             [Finding("index.html", "external script src https://cdn.example.invalid/first.js")],
             scan_html("index.html", first),
         )
         padding = " ".join(f'data-pad-{index}="ok"' for index in range(260))
-        many = f'{CSP_META}<img {padding} src="https://cdn.example.invalid/late.png">'
+        many = f'{CSP_HEAD}<img {padding} src="https://cdn.example.invalid/late.png">'
         self.assertEqual(
             [Finding("index.html", "external img src https://cdn.example.invalid/late.png")],
             scan_html("index.html", many),
@@ -218,17 +222,32 @@ class HtmlAndCssScanTests(unittest.TestCase):
         self.assertEqual([Finding("figure.svg", "refused entity declaration")], scan_html("figure.svg", entity))
 
     def test_long_hostile_input_takes_linear_time(self):
+        probe_started = time.perf_counter()
+        self.assertEqual([], scan_css("site.css", "a" * 35_000))
+        self.assertLess(time.perf_counter() - probe_started, 0.5)
+        css_started = time.perf_counter()
+        self.assertEqual([], scan_css("site.css", "a" * 200_000))
+        self.assertLess(time.perf_counter() - css_started, 1.0)
         started = time.process_time()
-        scan_html("index.html", CSP_META + '<img alt="x" data-pad="' + " " * 400_000 + '">')
-        scan_html("index.html", CSP_META + '<img src="data:image/svg+xml,' + "<!--" * 100_000 + '">')
+        scan_html("index.html", CSP_HEAD + '<img alt="x" data-pad="' + " " * 400_000 + '">')
+        scan_html("index.html", CSP_HEAD + '<img src="data:image/svg+xml,' + "<!--" * 100_000 + '">')
         scan_css("site.css", "\\/*" * 100_000 + "u\\72l(" * 100_000 + "@import " * 50_000)
+        self.assertEqual([], scan_html("index.html", f'{CSP_HEAD}</head><body><div style="{"a" * 200_000}"></div>'))
+        self.assertEqual([], scan_css("site.css", "-" * 200_000))
+        self.assertEqual([], scan_css("site.css", "@" + "a" * 200_000))
+        html_attrs = " ".join(f'data-a{index}="ok"' for index in range(20_000))
+        self.assertEqual([], scan_html("index.html", f"<!doctype html><html {html_attrs}><head>{CSP_META}</head></html>"))
+        self.assertEqual(
+            [Finding("index.html", "Content-Security-Policy meta is not the first element of head")],
+            scan_html("index.html", f"<!doctype html><html {html_attrs} bad><head>{CSP_META}</head></html>"),
+        )
         self.assertLess(time.process_time() - started, 20)
 
     def test_finding_truncates_long_value_at_120_characters(self):
         long_url = "https://cdn.example.invalid/" + ("a" * 140)
         self.assertEqual(
             [Finding("index.html", f"external img src {long_url[:120]}")],
-            scan_html("index.html", f'{CSP_META}<img src="{long_url}">'),
+            scan_html("index.html", f'{CSP_HEAD}<img src="{long_url}">'),
         )
 
     def test_repository_docs_stylesheet_and_svg_assets_are_clean(self):
@@ -250,53 +269,30 @@ class ContentSecurityPolicyTests(unittest.TestCase):
         for label, policy, expected in PLANTED_CSP_POLICY_CASES:
             with self.subTest(case=label):
                 self.assertEqual(expected, check_policy(policy))
-                page = f'<head><meta http-equiv="Content-Security-Policy" content="{policy}"></head>'
+                page = f'<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="{policy}"></head></html>'
                 self.assertEqual([Finding("index.html", item) for item in expected], scan_html("index.html", page))
 
-    def test_csp_meta_presence_uniqueness_and_order_around_loading_elements(self):
+    def test_csp_meta_presence_uniqueness_and_first_head_element_position(self):
         for page_name in ("index.html", "legacy.htm"):
             self.assertEqual(
                 [Finding(page_name, "missing Content-Security-Policy meta")],
-                scan_html(page_name, "<!doctype html><head><title>x</title></head>"),
+                scan_html(page_name, "<!doctype html><html><head><title>x</title></head></html>"),
             )
-        before_loads = (
-            f'<head><meta charset="utf-8"><link rel="canonical" href="https://example.invalid/">'
-            f'{CSP_META}<link rel="icon" href="a.png"><link rel="stylesheet" href="a.css">'
-            f"<style>body{{}}</style><script src=\"a.js\"></script></head>"
-        )
-        self.assertEqual([], scan_html("index.html", before_loads))
-        late_prefixes = (
-            ("after-script-src", '<head><script src="a.js"></script>'),
-            ("after-inline-script", "<head><script>1</script>"),
-            ("after-style", "<head><style>body{}</style>"),
-            ("after-stylesheet-link", '<head><link rel="stylesheet" href="a.css">'),
-            ("after-icon-link", '<head><link rel="icon" href="a.png">'),
-            ("after-preload-link", '<head><link rel="preload" href="a.woff2" as="font">'),
-            ("after-untyped-link", '<head><link href="a.css">'),
-            ("in-body", "<head></head><body>"),
-            ("in-noscript", "<head><noscript>"),
-        )
-        for label, prefix in late_prefixes:
+        self.assertEqual([], scan_html("index.html", f"<!DOCTYPE HTML><html><head>{CSP_META}</head></html>"))
+        for label, page, expected_detail in PLANTED_CSP_POSITION_CASES:
             with self.subTest(case=label):
+                self.assertEqual([Finding("index.html", expected_detail)], scan_html("index.html", page))
+        duplicate_metas = (
+            ("exact", CSP_META),
+            ("odd-case", '<meta http-equiv="content-security-policy" content="default-src \'self\'">'),
+            ("padded", '<meta http-equiv=" Content-Security-Policy " content="default-src \'self\'">'),
+        )
+        for label, extra_meta in duplicate_metas:
+            with self.subTest(duplicate=label):
                 self.assertEqual(
-                    [Finding("index.html", "late Content-Security-Policy meta")],
-                    scan_html("index.html", f"{prefix}{CSP_META}"),
+                    [Finding("index.html", "duplicate Content-Security-Policy meta")],
+                    scan_html("index.html", f"<!doctype html><html><head>{CSP_META}</head><body>{extra_meta}</body></html>"),
                 )
-        self.assertEqual(
-            [Finding("index.html", "duplicate Content-Security-Policy meta")],
-            scan_html("index.html", f"<head>{CSP_META}{CSP_META}</head>"),
-        )
-        self.assertEqual(
-            [Finding("index.html", "Content-Security-Policy without default-src")],
-            scan_html("index.html", '<head><meta http-equiv="Content-Security-Policy"></head>'),
-        )
-        self.assertEqual(
-            [
-                Finding("index.html", "refused meta http-equiv Content-Security-Policy"),
-                Finding("index.html", "missing Content-Security-Policy meta"),
-            ],
-            scan_html("index.html", '<head><meta http-equiv=" Content-Security-Policy " content="default-src \'self\'"></head>'),
-        )
 
     def test_mkdocs_override_declares_early_csp_meta_that_passes_policy_check(self):
         custom_dir = mkdocs_custom_dir((ROOT / "mkdocs.yml").read_text(encoding="utf-8"))

@@ -47,10 +47,11 @@ JellySin Last.fm**.
 
 - A connected Last.fm account with scrobbling enabled.
 - A usable server Last.fm application (included in release builds).
-- Playback reported to Jellyfin on a track longer than 30 seconds, heard for at
-  least half the track or four minutes (or the administrator's stricter rule).
-  For clients that report only start and stop events, server once-a-second
-  position ticks count up to the stop position once the stop report arrives.
+- Playback reported to Jellyfin on a track longer than the minimum length set
+  by the administrator, 30 seconds unless changed, heard for at least half the
+  track or four minutes (or a stricter listening threshold). For clients that
+  report only start and stop events, server once-a-second position ticks count
+  up to the stop position once the stop report arrives.
 
 ### Limits of scrobbling
 
