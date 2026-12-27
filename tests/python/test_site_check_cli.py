@@ -131,7 +131,7 @@ class DirectoryAndCliTests(unittest.TestCase):
                 site.mkdir()
                 (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
                 planted = "a { background: url(//cdn.example.invalid/a); }"
-                if suffix in {"html", "htm"}:
+                if suffix in {"html", "htm", "xhtml", "xht"}:
                     planted = f"{CSP_HEAD}<svg><style>{planted}</style></svg>"
                 elif suffix != "css":
                     planted = f"<svg><style>{planted}</style></svg>"

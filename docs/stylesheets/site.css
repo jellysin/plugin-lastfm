@@ -3,7 +3,8 @@
  * copied from vidiko/vmafx docs/stylesheets/vmafx.css at commit
  * 2f0dc75f6db1e03848c25850b5fc013bb08e7329.
  * Rules this site does not use are left out; its own rules are at the end.
- * It sets the colours and fonts of Material for MkDocs; no template override.
+ * It sets the colours and fonts of Material for MkDocs; the only template
+ * override (.config/docs/overrides/main.html) adds the Content-Security-Policy.
  * A shared fleet preset replaces this copy once it exists.
  */
 

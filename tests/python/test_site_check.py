@@ -1,8 +1,9 @@
-"""Built site HTML, CSS, SVG and Content-Security-Policy scan tests."""
+"""Built site HTML, XHTML, CSS, SVG and Content-Security-Policy scan tests."""
 
 import html
 from html.parser import HTMLParser
 from pathlib import Path
+import tempfile
 import time
 import unittest
 
@@ -14,6 +15,8 @@ from site_check_cases import (
     PLANTED_CSP_POSITION_CASES,
     PLANTED_CSS_CASES,
     PLANTED_HTML_CASES,
+    REAL_FILE_CSS_CHARREF_CASES,
+    REAL_FILE_PAGE_POLICY_CASES,
     SITE_CSP,
 )
 import tools.site_check as site_check
@@ -210,9 +213,10 @@ class HtmlAndCssScanTests(unittest.TestCase):
         style = "<svg><style>%s</style></svg>"
         address = "//cdn.example.invalid/a"
         for name in ("figure.svg", "page.xhtml", "page.xht"):
+            prefix = "" if name.endswith(".svg") else CSP_HEAD
             for body in (f"<![CDATA[a {{ fill: url({address}); }}]]>", "a { fill: url(&#47;/cdn.example.invalid/a); }"):
                 with self.subTest(name=name, body=body):
-                    self.assertEqual([Finding(name, f"external css {address}")], scan_html(name, style % body))
+                    self.assertEqual([Finding(name, f"external css {address}")], scan_html(name, prefix + (style % body)))
         prefixed = f"<s:svg><s:style><![CDATA[a {{ fill: url({address}); }}]]></s:style></s:svg>"
         self.assertEqual([Finding("figure.svg", f"external css {address}")], scan_html("figure.svg", prefixed))
         nested = '<svg><s:style>@import "//cdn.example.invalid/n.css";<s:script>x</s:script></s:style></svg>'
@@ -235,6 +239,7 @@ class HtmlAndCssScanTests(unittest.TestCase):
         self.assertEqual([], scan_html("index.html", f'{CSP_HEAD}</head><body><div style="{"a" * 200_000}"></div>'))
         self.assertEqual([], scan_css("site.css", "-" * 200_000))
         self.assertEqual([], scan_css("site.css", "@" + "a" * 200_000))
+        self.assertEqual([], scan_css("site.css", "\r\n" * 100_000 + "\f" * 100_000 + "\x00" * 100_000))
         html_attrs = " ".join(f'data-a{index}="ok"' for index in range(20_000))
         self.assertEqual([], scan_html("index.html", f"<!doctype html><html {html_attrs}><head>{CSP_META}</head></html>"))
         self.assertEqual(
@@ -257,12 +262,51 @@ class HtmlAndCssScanTests(unittest.TestCase):
             rel = svg_path.relative_to(ROOT / "docs").as_posix()
             self.assertEqual([], scan_html(rel, svg_path.read_text("utf-8")))
 
+    def test_check_site_catches_css_character_reference_line_endings_in_real_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            for label, relative_path, content, expected in REAL_FILE_CSS_CHARREF_CASES:
+                with self.subTest(case=label):
+                    site = base / label
+                    site.mkdir()
+                    (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
+                    target = site / relative_path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(content, encoding="utf-8")
+                    self.assertEqual([expected], site_check.check_site(site)[0])
+
+    def test_check_site_accepts_clean_crlf_styles_in_real_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            site = Path(temp)
+            (site / "assets").mkdir()
+            clean_page = (
+                f"{CSP_HEAD}"
+                '<style>.hero {&#13;&#10;  background: url("assets/ban\\&#13;&#10;ner.svg");&#13;&#10;}</style>'
+                "</head><body>"
+                '<div style="color: inherit;&#13;&#10;background: url(\'assets/local.svg\')"></div>'
+                "</body></html>"
+            )
+            (site / "index.html").write_text(clean_page, encoding="utf-8")
+            (site / "assets" / "site.css").write_bytes(
+                b'@import "tokens.css";\r\n.hero {\r\n  background: url("../images/banner.svg");\r\n}\r\n'
+            )
+            (site / "assets" / "figure.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                "<style>rect {&#13;&#10;  fill: currentColor;&#13;&#10;}</style>"
+                '<rect width="1" height="1"/></svg>',
+                encoding="utf-8",
+            )
+            self.assertEqual(([], 3), site_check.check_site(site))
+
 
 class ContentSecurityPolicyTests(unittest.TestCase):
     def test_clean_policy_passes_checker_policy_function(self):
         check_policy = site_check.check_csp_policy
         self.assertEqual([], check_policy(SITE_CSP))
-        self.assertEqual([], check_policy("DEFAULT-SRC 'SELF'; IMG-SRC 'SELF' DATA:; OBJECT-SRC 'NONE';"))
+        self.assertEqual(
+            [],
+            check_policy("DEFAULT-SRC 'SELF'; IMG-SRC 'SELF' DATA:; OBJECT-SRC 'NONE'; BASE-URI 'NONE'; FORM-ACTION 'SELF';"),
+        )
 
     def test_each_planted_policy_violation_is_refused(self):
         check_policy = site_check.check_csp_policy
@@ -273,7 +317,7 @@ class ContentSecurityPolicyTests(unittest.TestCase):
                 self.assertEqual([Finding("index.html", item) for item in expected], scan_html("index.html", page))
 
     def test_csp_meta_presence_uniqueness_and_first_head_element_position(self):
-        for page_name in ("index.html", "legacy.htm"):
+        for page_name in ("index.html", "legacy.htm", "page.xhtml", "page.xht", "PAGE.XHTML", "Page.Xht"):
             self.assertEqual(
                 [Finding(page_name, "missing Content-Security-Policy meta")],
                 scan_html(page_name, "<!doctype html><html><head><title>x</title></head></html>"),
@@ -293,6 +337,17 @@ class ContentSecurityPolicyTests(unittest.TestCase):
                     [Finding("index.html", "duplicate Content-Security-Policy meta")],
                     scan_html("index.html", f"<!doctype html><html><head>{CSP_META}</head><body>{extra_meta}</body></html>"),
                 )
+
+    def test_check_site_refuses_xhtml_without_policy_and_policy_missing_base_uri_or_form_action(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            for label, relative_path, content, expected in REAL_FILE_PAGE_POLICY_CASES:
+                with self.subTest(case=label):
+                    site = base / label
+                    site.mkdir()
+                    (site / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
+                    (site / relative_path).write_text(content, encoding="utf-8")
+                    self.assertEqual([expected], site_check.check_site(site)[0])
 
     def test_mkdocs_override_declares_early_csp_meta_that_passes_policy_check(self):
         custom_dir = mkdocs_custom_dir((ROOT / "mkdocs.yml").read_text(encoding="utf-8"))

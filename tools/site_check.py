@@ -1,12 +1,14 @@
-"""Refuse a built site whose HTML, styles or SVG figures load from another host.
+"""Refuse a built site whose HTML, XHTML, styles or SVG figures load from another host.
 
 The check is an allow-list over HTML, XHTML, CSS and SVG files: a web address may stand only where
 a browser never loads it, such as the target of a link or a canonical address. Everywhere else it
 is a finding, also in an element or attribute this file does not know. Script files (.js) are not
-read. Every HTML page must carry a Content-Security-Policy meta tag as the first element of
-<head> so the browser refuses loads from other hosts on the page itself, while allowing same-origin
-files, inline theme scripts and styles, and inline data: images. A dedicated worker takes its
-policy from its own response headers, not from the page, so the search worker is not covered.
+read. Every HTML or XHTML page must start with the HTML doctype and carry a
+Content-Security-Policy meta tag (with default-src, base-uri and form-action) as the first element
+of <head> so the browser refuses loads from other hosts on the page itself, while allowing
+same-origin files, inline theme scripts and styles, and inline data: images. A dedicated worker
+takes its policy from its own response headers, not from the page, so the search worker is not
+covered.
 """
 
 import argparse
@@ -24,7 +26,8 @@ MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_FILES = 10_000
 MAX_DIRECTORIES = 2_048
 MAX_DETAIL = 120
-SITE_SUFFIXES = (".html", ".htm", ".xhtml", ".xht", ".css", ".svg")
+PAGE_SUFFIXES = (".html", ".htm", ".xhtml", ".xht")
+SITE_SUFFIXES = (*PAGE_SUFFIXES, ".css", ".svg")
 
 # Where a web address is text or a link a reader follows, never a load.
 LINK_TARGETS = frozenset({"href", "xlink:href"})
@@ -65,6 +68,7 @@ CSP_DIRECTIVES = frozenset({
     "worker-src",
 })
 CSP_SOURCES = frozenset({"'self'", "'none'", "'unsafe-inline'", "data:"})
+REQUIRED_CSP_DIRECTIVES = ("default-src", "base-uri", "form-action")
 SITE_CSP = (
     "default-src 'self'; script-src 'self' 'unsafe-inline'; "
     "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
@@ -94,20 +98,22 @@ SCRIPT_EMBEDDED = re.compile(
 SVG_DATA = re.compile(r"""\s*+["']?\s*+data:image/svg\+xml[;,]""", re.IGNORECASE)
 SVG_NAMESPACE = re.compile(r"""http://www\.w3\.org/(?:2000/svg|1999/xlink)(?=["'\s>%\\]|$)""")
 XML_COMMENT = re.compile(r"<!--(?:.*?-->|.*\Z)", re.DOTALL)
-# url( with each letter plain or as a CSS escape.
+# url( with each letter plain or as a CSS escape, after CSS input preprocessing.
 CSS_URL_NAME = (
-    r"(?:\\?u|\\0{0,4}[57]5(?:\r\n|[ \t\r\n\f])?)"
-    r"(?:\\?r|\\0{0,4}[57]2(?:\r\n|[ \t\r\n\f])?)"
-    r"(?:\\?l|\\0{0,4}[46]c(?:\r\n|[ \t\r\n\f])?)\("
+    r"(?:\\?u|\\0{0,4}[57]5[ \t\n]?)"
+    r"(?:\\?r|\\0{0,4}[57]2[ \t\n]?)"
+    r"(?:\\?l|\\0{0,4}[46]c[ \t\n]?)\("
 )
+CSS_ESCAPE_TOKEN = r"\\(?:[0-9a-f]{1,6}+[ \t\n]?+|.)"
 CSS_TOKEN = re.compile(
     r"(?P<comment>/\*.*?(?:\*/|\Z))"
     r"|(?P<name>" + CSS_URL_NAME + r""")(?P<bare>\s*+(?!["'])(?P<bare_body>(?:\\.|[^)\\])*+)\)?)"""
-    r"|(?P<escape>\\(?:[0-9a-f]{1,6}(?:\r\n|[ \t\r\n\f])?|\r\n|.))"
-    r"""|(?P<string>"(?P<dq>(?:\\.|[^"\\\n])*+)"?|'(?P<sq>(?:\\.|[^'\\\n])*+)'?)""",
+    r"|(?P<escape>" + CSS_ESCAPE_TOKEN + r")"
+    r'|(?P<string>"(?P<dq>(?:' + CSS_ESCAPE_TOKEN + r'|[^"\\\n])*+)"?'
+    r"|'(?P<sq>(?:" + CSS_ESCAPE_TOKEN + r"|[^'\\\n])*+)'?)",
     re.IGNORECASE | re.DOTALL,
 )
-CSS_ESCAPE = re.compile(r"\\(?:([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?|(\r\n|[\n\r\f])|(.))", re.IGNORECASE)
+CSS_ESCAPE = re.compile(r"\\(?:([0-9a-f]{1,6})[ \t\n]?|(\n)|(.))", re.IGNORECASE)
 CSS_WORD = re.compile(r"@[\w-]++|[\w-]++\(?|[^\s]")
 
 CLEAN_HTML = f"""<!doctype html>
@@ -157,6 +163,7 @@ PLANTED_HTML = """<!doctype html>
   <img src="\\\\cdn.example.invalid/figure.svg" alt="Figure">
   <img srcset="one.png 1x, //cdn.example.invalid/two.png 2x" alt="Figure">
   <div data-unknown="ht&#9;tps://cdn.example.invalid/lazy.png"></div>
+  <div style="background: url(&quot;ht\\&#13;&#10;tps://cdn.example.invalid/crlf.png&quot;)"></div>
   <iframe srcdoc="text"></iframe>
   <pre class="mermaid">flowchart LR; A --&gt; B;</pre>
 </body>
@@ -169,14 +176,27 @@ PLANTED_LATE_CSP_HTML = (
 )
 PLANTED_WIDE_CSP_HTML = (
     "<!doctype html><html><head>"
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' https:">'
+    '<meta http-equiv="Content-Security-Policy" '
+    'content="default-src \'self\' https:; base-uri \'none\'; form-action \'self\'">'
     "</head></html>"
 )
 PLANTED_NO_DEFAULT_CSP_HTML = (
     "<!doctype html><html><head>"
-    '<meta http-equiv="Content-Security-Policy" content="script-src \'self\'">'
+    '<meta http-equiv="Content-Security-Policy" '
+    'content="script-src \'self\'; base-uri \'none\'; form-action \'self\'">'
     "</head></html>"
 )
+PLANTED_NO_BASE_CSP_HTML = (
+    "<!doctype html><html><head>"
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; form-action \'self\'">'
+    "</head></html>"
+)
+PLANTED_NO_FORM_CSP_HTML = (
+    "<!doctype html><html><head>"
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; base-uri \'none\'">'
+    "</head></html>"
+)
+PLANTED_XHTML = '<!doctype html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head></html>'
 
 PLANTED_CSS = r"""
 body { background-image: u\72l(http://cdn.example.invalid/bg.png?x=1); }
@@ -217,12 +237,16 @@ EXPECTED_PLANTED = (
     Finding("index.html", r"external img src \\cdn.example.invalid/figure.svg"),
     Finding("index.html", "external img srcset one.png 1x, //cdn.example.invalid/two.png 2x"),
     Finding("index.html", "external div data-unknown ht tps://cdn.example.invalid/lazy.png"),
+    Finding("index.html", "external div style https://cdn.example.invalid/crlf.png"),
     Finding("index.html", "refused iframe srcdoc text"),
     Finding("index.html", "mermaid class on <pre>"),
     Finding("index.html", "missing Content-Security-Policy meta"),
     Finding("late.html", "Content-Security-Policy meta is not the first element of head"),
     Finding("wide.html", "refused Content-Security-Policy source default-src https:"),
+    Finding("without-base.html", "Content-Security-Policy without base-uri"),
+    Finding("without-csp.xhtml", "missing Content-Security-Policy meta"),
     Finding("without-default.htm", "Content-Security-Policy without default-src"),
+    Finding("without-form.xht", "Content-Security-Policy without form-action"),
 )
 
 
@@ -269,6 +293,11 @@ def value_is_external(value: str) -> bool:
     return "\\" in value and next(css_urls(value), None) is not None
 
 
+def preprocess_css(text: str) -> str:
+    """Normalize CSS line breaks and NUL characters before tokenizing (CSS Syntax Level 3 section 3.3)."""
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\f", "\n").replace("\x00", "\ufffd")
+
+
 def decode_css_escape(match: re.Match[str]) -> str:
     digits, line_break, literal = match.groups()
     if digits:
@@ -292,6 +321,7 @@ def plain_css_token(match: re.Match[str]) -> str:
 
 def css_urls(text: str) -> Iterator[str]:
     """Yield each external address in CSS text outside comments."""
+    text = preprocess_css(text)
     pieces: list[str] = []
     position = 0
     for match in CSS_TOKEN.finditer(text):
@@ -304,6 +334,7 @@ def css_urls(text: str) -> Iterator[str]:
 
 def css_import_tokens(text: str) -> Iterator[tuple[str, str]]:
     """Yield ('word', token), ('string', value) or ('url', value) outside CSS comments."""
+    text = preprocess_css(text)
     chunk: list[str] = []
     position = 0
     for match in CSS_TOKEN.finditer(text):
@@ -370,7 +401,7 @@ def _check_csp_directive(name: str, sources: list[str], problems: list[str]) -> 
 
 
 def check_csp_policy(policy: str) -> list[str]:
-    """Return findings for a Content-Security-Policy meta value; empty when safe."""
+    """Return findings for a Content-Security-Policy meta value; requires default-src, base-uri and form-action."""
     problems: list[str] = []
     seen: set[str] = set()
     for raw_directive in policy.split(";"):
@@ -382,8 +413,9 @@ def check_csp_policy(policy: str) -> list[str]:
             problems.append(f"duplicate Content-Security-Policy directive {shown(name)}")
         seen.add(name)
         _check_csp_directive(name, tokens[1:], problems)
-    if "default-src" not in seen:
-        problems.append("Content-Security-Policy without default-src")
+    for required in REQUIRED_CSP_DIRECTIVES:
+        if required not in seen:
+            problems.append(f"Content-Security-Policy without {required}")
     return problems
 
 
@@ -420,7 +452,7 @@ def refused_attribute(tag: str, name: str, attributes: dict[str, str]) -> str | 
 
 
 class HTMLScanner(HTMLParser):
-    """Collect the findings of one HTML or SVG document."""
+    """Collect the findings of one HTML, XHTML or SVG document."""
 
     # Inside SVG a browser reads elements in <title>, so none is taken as plain text here.
     RCDATA_CONTENT_ELEMENTS = ()
@@ -430,7 +462,7 @@ class HTMLScanner(HTMLParser):
         self.source = source
         lower_source = source.lower()
         self.is_xml = lower_source.endswith((".svg", ".xhtml", ".xht"))
-        self.needs_csp = lower_source.endswith((".html", ".htm"))
+        self.needs_csp = lower_source.endswith(PAGE_SUFFIXES)
         self.findings: list[Finding] = []
         self._raw_tag: str | None = None
         self._raw_chunks: list[str] = []
@@ -539,7 +571,7 @@ class HTMLScanner(HTMLParser):
 
 
 def scan_html(source: str, text: str) -> list[Finding]:
-    """Return the findings of one HTML or SVG document."""
+    """Return the findings of one HTML, XHTML or SVG document."""
     scanner = HTMLScanner(source, text)
     scanner.feed(text)
     return scanner.finish()
@@ -623,11 +655,18 @@ def self_test() -> None:
         if clean_count != 3 or clean_found:
             raise SiteCheckError(f"self-test: clean site reported {clean_found}")
         planted_dir = _write_site(base / "planted", PLANTED_HTML, PLANTED_CSS, PLANTED_SVG)
-        (planted_dir / "late.html").write_text(PLANTED_LATE_CSP_HTML, encoding="utf-8")
-        (planted_dir / "wide.html").write_text(PLANTED_WIDE_CSP_HTML, encoding="utf-8")
-        (planted_dir / "without-default.htm").write_text(PLANTED_NO_DEFAULT_CSP_HTML, encoding="utf-8")
+        extra_pages = (
+            ("late.html", PLANTED_LATE_CSP_HTML),
+            ("wide.html", PLANTED_WIDE_CSP_HTML),
+            ("without-base.html", PLANTED_NO_BASE_CSP_HTML),
+            ("without-csp.xhtml", PLANTED_XHTML),
+            ("without-default.htm", PLANTED_NO_DEFAULT_CSP_HTML),
+            ("without-form.xht", PLANTED_NO_FORM_CSP_HTML),
+        )
+        for name, page_text in extra_pages:
+            (planted_dir / name).write_text(page_text, encoding="utf-8")
         planted_found, planted_count = check_site(planted_dir)
-        if planted_count != 6 or tuple(planted_found) != EXPECTED_PLANTED:
+        if planted_count != 3 + len(extra_pages) or tuple(planted_found) != EXPECTED_PLANTED:
             raise SiteCheckError(f"self-test: planted findings {planted_found} != {list(EXPECTED_PLANTED)}")
         empty = base / "empty"
         empty.mkdir()

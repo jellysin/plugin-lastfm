@@ -1,4 +1,4 @@
-"""Planted and clean HTML, CSS and Content-Security-Policy cases for tools.site_check tests."""
+"""Planted and clean HTML, XHTML, CSS and Content-Security-Policy cases for tools.site_check tests."""
 
 from tools.site_check import Finding
 
@@ -158,6 +158,30 @@ PLANTED_HTML_CASES = (
 PLANTED_CSS_CASES = (
     ("line-continuation-inside-address", 'a { background: url("ht\\\ntps://cdn.example.invalid/c.png"); }',
      Finding("site.css", "external css https://cdn.example.invalid/c.png")),
+    ("crlf-line-continuation-inside-address", 'a { background: url("ht\\\r\ntps://cdn.example.invalid/crlf.png"); }',
+     Finding("site.css", "external css https://cdn.example.invalid/crlf.png")),
+    ("cr-line-continuation-inside-address", 'a { background: url("ht\\\rtps://cdn.example.invalid/cr.png"); }',
+     Finding("site.css", "external css https://cdn.example.invalid/cr.png")),
+    ("ff-line-continuation-inside-address", 'a { background: url("ht\\\ftps://cdn.example.invalid/ff.png"); }',
+     Finding("site.css", "external css https://cdn.example.invalid/ff.png")),
+    ("cr-ends-string-before-comment-opener",
+     'a { content: "x\r; b: "/*"; } b { background: url("https://cdn.example.invalid/after-cr.png"); }',
+     Finding("site.css", "external css https://cdn.example.invalid/after-cr.png")),
+    ("ff-ends-string-before-comment-opener",
+     'a { content: "x\f; b: "/*"; } b { background: url("https://cdn.example.invalid/after-ff.png"); }',
+     Finding("site.css", "external css https://cdn.example.invalid/after-ff.png")),
+    ("escaped-url-function-crlf", "a { background: u\\72\r\nl(https://cdn.example.invalid/url-crlf.png); }",
+     Finding("site.css", "external css https://cdn.example.invalid/url-crlf.png")),
+    ("escaped-url-function-cr", "a { background: u\\72\rl(https://cdn.example.invalid/url-cr.png); }",
+     Finding("site.css", "external css https://cdn.example.invalid/url-cr.png")),
+    ("escaped-url-function-ff", "a { background: u\\72\fl(https://cdn.example.invalid/url-ff.png); }",
+     Finding("site.css", "external css https://cdn.example.invalid/url-ff.png")),
+    ("escaped-scheme-crlf", 'a { background: url("\\68\r\nttps://cdn.example.invalid/hex-crlf.png"); }',
+     Finding("site.css", "external css https://cdn.example.invalid/hex-crlf.png")),
+    ("escaped-scheme-cr", 'a { background: url("\\68\rttps://cdn.example.invalid/hex-cr.png"); }',
+     Finding("site.css", "external css https://cdn.example.invalid/hex-cr.png")),
+    ("escaped-scheme-ff", 'a { background: url("\\68\fttps://cdn.example.invalid/hex-ff.png"); }',
+     Finding("site.css", "external css https://cdn.example.invalid/hex-ff.png")),
     ("tab-inside-address", 'a { background: url("ht\ttps://cdn.example.invalid/t.png"); }',
      Finding("site.css", "external css https://cdn.example.invalid/t.png")),
     ("escaped-slash-is-no-comment", r"a { b: \/*} b { background: url(//cdn.example.invalid/esc.png); }",
@@ -223,47 +247,83 @@ DATA_IMPORT_CASES = (
     ("escaped-bare-data-scheme", r"@import url(\64\61\74\61\3a text/css,body{});",
      "refused css import data:text/css,body{}"),
     ("line-continuation-in-scheme", '@import "da\\\nta:text/css,body{}";', "refused css import data:text/css,body{}"),
+    ("crlf-line-continuation-in-scheme", '@import "da\\\r\nta:text/css,body{}";',
+     "refused css import data:text/css,body{}"),
+    ("cr-line-continuation-in-scheme", '@import "da\\\rta:text/css,body{}";',
+     "refused css import data:text/css,body{}"),
+    ("ff-line-continuation-in-scheme", '@import "da\\\fta:text/css,body{}";',
+     "refused css import data:text/css,body{}"),
+    ("cr-ends-charset-string-before-import", '@charset "x\r; @import "data:text/css,body{}";',
+     "refused css import data:text/css,body{}"),
+    ("ff-ends-charset-string-before-import", '@charset "x\f; @import "data:text/css,body{}";',
+     "refused css import data:text/css,body{}"),
+    ("crlf-ends-charset-string-before-import", '@charset "x\r\n; @import "data:text/css,body{}";',
+     "refused css import data:text/css,body{}"),
+    ("escaped-at-import-crlf", '@\\69\r\nmport "data:text/css,body{}";', "refused css import data:text/css,body{}"),
+    ("escaped-at-import-cr", '@\\69\rmport "data:text/css,body{}";', "refused css import data:text/css,body{}"),
+    ("escaped-at-import-ff", '@\\69\fmport "data:text/css,body{}";', "refused css import data:text/css,body{}"),
+    ("escaped-data-scheme-lf", '@import "\\64\nata:text/css,body{}";', "refused css import data:text/css,body{}"),
+    ("escaped-data-scheme-crlf", '@import "\\64\r\nata:text/css,body{}";', "refused css import data:text/css,body{}"),
+    ("escaped-data-scheme-cr", '@import "\\64\rata:text/css,body{}";', "refused css import data:text/css,body{}"),
+    ("escaped-data-scheme-ff", '@import "\\64\fata:text/css,body{}";', "refused css import data:text/css,body{}"),
+    ("nul-replaced-with-replacement-character", '@import "data:text/css,\x00";',
+     "refused css import data:text/css,\ufffd"),
 )
 
 PLANTED_CSP_POLICY_CASES = (
-    ("empty", "", ["Content-Security-Policy without default-src"]),
-    ("without-default-src", "script-src 'self'; img-src 'self' data:", ["Content-Security-Policy without default-src"]),
-    ("empty-directive", "default-src", ["empty Content-Security-Policy directive default-src"]),
-    ("duplicate-directive", "default-src 'self'; script-src 'self'; script-src 'none'",
+    ("empty", "", [
+        "Content-Security-Policy without default-src",
+        "Content-Security-Policy without base-uri",
+        "Content-Security-Policy without form-action",
+    ]),
+    ("without-default-src", "script-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'",
+     ["Content-Security-Policy without default-src"]),
+    ("without-base-uri", "default-src 'self'; form-action 'self'",
+     ["Content-Security-Policy without base-uri"]),
+    ("without-form-action", "default-src 'self'; base-uri 'none'",
+     ["Content-Security-Policy without form-action"]),
+    ("empty-directive", "default-src; base-uri 'none'; form-action 'self'",
+     ["empty Content-Security-Policy directive default-src"]),
+    ("duplicate-directive", "default-src 'self'; base-uri 'none'; form-action 'self'; script-src 'self'; script-src 'none'",
      ["duplicate Content-Security-Policy directive script-src"]),
-    ("unknown-directive", "default-src 'self'; report-uri /csp", ["refused Content-Security-Policy directive report-uri"]),
-    ("meta-ignored-directive", "default-src 'self'; frame-ancestors 'none'",
+    ("unknown-directive", "default-src 'self'; base-uri 'none'; form-action 'self'; report-uri /csp",
+     ["refused Content-Security-Policy directive report-uri"]),
+    ("meta-ignored-directive", "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
      ["refused Content-Security-Policy directive frame-ancestors"]),
-    ("unsafe-eval", "default-src 'self'; script-src 'self' 'unsafe-eval'",
+    ("unsafe-eval", "default-src 'self'; base-uri 'none'; form-action 'self'; script-src 'self' 'unsafe-eval'",
      ["refused Content-Security-Policy source script-src 'unsafe-eval'"]),
-    ("wildcard", "default-src *", ["refused Content-Security-Policy source default-src *"]),
-    ("https-scheme", "default-src 'self'; img-src 'self' https:",
+    ("wildcard", "default-src *; base-uri 'none'; form-action 'self'",
+     ["refused Content-Security-Policy source default-src *"]),
+    ("https-scheme", "default-src 'self'; base-uri 'none'; form-action 'self'; img-src 'self' https:",
      ["refused Content-Security-Policy source img-src https:"]),
-    ("host-name", "default-src 'self'; script-src 'self' unpkg.com",
+    ("host-name", "default-src 'self'; base-uri 'none'; form-action 'self'; script-src 'self' unpkg.com",
      ["refused Content-Security-Policy source script-src unpkg.com"]),
-    ("full-origin", "default-src 'self'; script-src https://unpkg.com",
+    ("full-origin", "default-src 'self'; base-uri 'none'; form-action 'self'; script-src https://unpkg.com",
      ["refused Content-Security-Policy source script-src https://unpkg.com"]),
-    ("unquoted-self-is-host", "default-src self", ["refused Content-Security-Policy source default-src self"]),
-    ("blob-scheme", "default-src 'self'; worker-src blob:", ["refused Content-Security-Policy source worker-src blob:"]),
-    ("data-in-default-src", "default-src 'self' data:", ["refused Content-Security-Policy source default-src data:"]),
-    ("data-in-script-src", "default-src 'self'; script-src 'self' data:",
+    ("unquoted-self-is-host", "default-src self; base-uri 'none'; form-action 'self'",
+     ["refused Content-Security-Policy source default-src self"]),
+    ("blob-scheme", "default-src 'self'; base-uri 'none'; form-action 'self'; worker-src blob:",
+     ["refused Content-Security-Policy source worker-src blob:"]),
+    ("data-in-default-src", "default-src 'self' data:; base-uri 'none'; form-action 'self'",
+     ["refused Content-Security-Policy source default-src data:"]),
+    ("data-in-script-src", "default-src 'self'; base-uri 'none'; form-action 'self'; script-src 'self' data:",
      ["refused Content-Security-Policy source script-src data:"]),
-    ("data-in-style-src", "default-src 'self'; style-src 'self' data:",
+    ("data-in-style-src", "default-src 'self'; base-uri 'none'; form-action 'self'; style-src 'self' data:",
      ["refused Content-Security-Policy source style-src data:"]),
-    ("data-in-object-src", "default-src 'self'; object-src data:",
+    ("data-in-object-src", "default-src 'self'; base-uri 'none'; form-action 'self'; object-src data:",
      ["refused Content-Security-Policy source object-src data:"]),
-    ("comma-second-policy", "default-src 'self', script-src 'self'",
+    ("comma-second-policy", "default-src 'self', script-src 'self'; base-uri 'none'; form-action 'self'",
      ["refused Content-Security-Policy source default-src 'self',",
       "refused Content-Security-Policy source default-src script-src"]),
-    ("nbsp-after-directive", "default-src\u00a0'self'",
+    ("nbsp-after-directive", "default-src\u00a0'self'; base-uri 'none'; form-action 'self'",
      ["refused Content-Security-Policy directive default-src 'self'",
       "Content-Security-Policy without default-src"]),
-    ("vtab-after-directive", "default-src\v'self'",
+    ("vtab-after-directive", "default-src\v'self'; base-uri 'none'; form-action 'self'",
      ["refused Content-Security-Policy directive default-src 'self'",
       "Content-Security-Policy without default-src"]),
-    ("nbsp-between-sources", "default-src 'self'; script-src 'self'\u00a0'unsafe-inline'",
+    ("nbsp-between-sources", "default-src 'self'; base-uri 'none'; form-action 'self'; script-src 'self'\u00a0'unsafe-inline'",
      ["refused Content-Security-Policy source script-src 'self' 'unsafe-inline'"]),
-    ("vtab-between-sources", "default-src 'self'; script-src 'self'\v'unsafe-inline'",
+    ("vtab-between-sources", "default-src 'self'; base-uri 'none'; form-action 'self'; script-src 'self'\v'unsafe-inline'",
      ["refused Content-Security-Policy source script-src 'self' 'unsafe-inline'"]),
 )
 
@@ -338,4 +398,144 @@ PLANTED_CSP_POSITION_CASES = (
      '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'self\' >">'
      "</head></html>",
      NOT_FIRST_CSP),
+)
+
+CSS_CHARREF_LINE_BREAKS = (
+    ("crlf", "&#13;&#10;"),
+    ("cr", "&#13;"),
+    ("ff", "&#12;"),
+)
+
+REAL_FILE_CSS_CHARREF_CASES = tuple(
+    case
+    for break_label, ref in CSS_CHARREF_LINE_BREAKS
+    for case in (
+        (
+            f"html-style-attr-url-continuation-{break_label}",
+            "index.html",
+            f'{CSP_HEAD}</head><body><div style="background:url(&quot;ht\\{ref}tps://cdn.example.invalid/c.png&quot;)">'
+            "</div></body></html>",
+            Finding("index.html", "external div style https://cdn.example.invalid/c.png"),
+        ),
+        (
+            f"html-style-attr-import-continuation-{break_label}",
+            "index.html",
+            f'{CSP_HEAD}</head><body><div style="@import &quot;da\\{ref}ta:text/css,body{{}}&quot;;"></div></body></html>',
+            Finding("index.html", "refused css import data:text/css,body{}"),
+        ),
+        (
+            f"html-style-attr-unclosed-charset-{break_label}",
+            "index.html",
+            f'{CSP_HEAD}</head><body><div style="@charset &quot;x{ref}; @import &quot;data:text/css,body{{}}&quot;;">'
+            "</div></body></html>",
+            Finding("index.html", "refused css import data:text/css,body{}"),
+        ),
+        (
+            f"html-style-attr-unclosed-string-{break_label}",
+            "index.html",
+            f'{CSP_HEAD}</head><body><div style="content:&quot;x{ref};a:&quot;/*&quot;;'
+            'background:url(&quot;https://cdn.example.invalid/c.png&quot;)"></div></body></html>',
+            Finding("index.html", "external div style https://cdn.example.invalid/c.png"),
+        ),
+        (
+            f"html-style-element-url-continuation-{break_label}",
+            "index.html",
+            f'{CSP_HEAD}<style>a{{background:url("ht\\{ref}tps://cdn.example.invalid/c.png")}}</style></head></html>',
+            Finding("index.html", "external css https://cdn.example.invalid/c.png"),
+        ),
+        (
+            f"html-style-element-import-continuation-{break_label}",
+            "index.html",
+            f'{CSP_HEAD}<style>@import "da\\{ref}ta:text/css,body{{}}";</style></head></html>',
+            Finding("index.html", "refused css import data:text/css,body{}"),
+        ),
+        (
+            f"html-style-element-unclosed-charset-{break_label}",
+            "index.html",
+            f'{CSP_HEAD}<style>@charset "x{ref}; @import "data:text/css,body{{}}";</style></head></html>',
+            Finding("index.html", "refused css import data:text/css,body{}"),
+        ),
+        (
+            f"html-style-element-unclosed-string-{break_label}",
+            "index.html",
+            f'{CSP_HEAD}<style>a{{content:"x{ref};b:"/*";}}b{{background:url("https://cdn.example.invalid/c.png")}}'
+            "</style></head></html>",
+            Finding("index.html", "external css https://cdn.example.invalid/c.png"),
+        ),
+        (
+            f"svg-style-element-url-continuation-{break_label}",
+            "assets/figure.svg",
+            f'<svg xmlns="http://www.w3.org/2000/svg"><style>a{{background:url("ht\\{ref}tps://cdn.example.invalid/c.png")}}'
+            "</style></svg>",
+            Finding("assets/figure.svg", "external css https://cdn.example.invalid/c.png"),
+        ),
+        (
+            f"svg-style-element-import-continuation-{break_label}",
+            "assets/figure.svg",
+            f'<svg xmlns="http://www.w3.org/2000/svg"><style>@import "da\\{ref}ta:text/css,body{{}}";</style></svg>',
+            Finding("assets/figure.svg", "refused css import data:text/css,body{}"),
+        ),
+        (
+            f"svg-style-element-unclosed-charset-{break_label}",
+            "assets/figure.svg",
+            f'<svg xmlns="http://www.w3.org/2000/svg"><style>@charset "x{ref}; @import "data:text/css,body{{}}";'
+            "</style></svg>",
+            Finding("assets/figure.svg", "refused css import data:text/css,body{}"),
+        ),
+        (
+            f"svg-style-element-unclosed-string-{break_label}",
+            "assets/figure.svg",
+            f'<svg xmlns="http://www.w3.org/2000/svg"><style>a{{content:"x{ref};b:"/*";}}'
+            'b{{background:url("https://cdn.example.invalid/c.png")}}</style></svg>',
+            Finding("assets/figure.svg", "external css https://cdn.example.invalid/c.png"),
+        ),
+    )
+)
+
+REAL_FILE_PAGE_POLICY_CASES = (
+    (
+        "xhtml-without-policy",
+        "page.xhtml",
+        '<!doctype html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head></html>',
+        Finding("page.xhtml", "missing Content-Security-Policy meta"),
+    ),
+    (
+        "xht-without-policy",
+        "page.xht",
+        '<!doctype html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head></html>',
+        Finding("page.xht", "missing Content-Security-Policy meta"),
+    ),
+    (
+        "uppercase-xhtml-without-policy",
+        "PAGE.XHTML",
+        "<!doctype html><html><head><title>x</title></head></html>",
+        Finding("PAGE.XHTML", "missing Content-Security-Policy meta"),
+    ),
+    (
+        "mixed-case-xht-without-policy",
+        "Page.Xht",
+        "<!doctype html><html><head><title>x</title></head></html>",
+        Finding("Page.Xht", "missing Content-Security-Policy meta"),
+    ),
+    (
+        "xhtml-xml-prolog-and-self-closing-meta-refused",
+        "xml-start.xhtml",
+        f'<?xml version="1.0"?><!doctype html><html xmlns="http://www.w3.org/1999/xhtml">'
+        f'<head><meta http-equiv="Content-Security-Policy" content="{SITE_CSP}"/></head></html>',
+        Finding("xml-start.xhtml", NOT_FIRST_CSP),
+    ),
+    (
+        "policy-without-base-uri",
+        "without-base.html",
+        '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" '
+        'content="default-src \'self\'; form-action \'self\'"></head></html>',
+        Finding("without-base.html", "Content-Security-Policy without base-uri"),
+    ),
+    (
+        "policy-without-form-action",
+        "without-form.html",
+        '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" '
+        'content="default-src \'self\'; base-uri \'none\'"></head></html>',
+        Finding("without-form.html", "Content-Security-Policy without form-action"),
+    ),
 )
