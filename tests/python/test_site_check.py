@@ -262,6 +262,46 @@ class HtmlAndCssScanTests(unittest.TestCase):
         self.assertIn(Finding("index.html", "external div content https://cdn.example.invalid/x"),
                       scan_html("index.html", CSP_HEAD + div))
 
+    def test_xml_style_and_script_never_hide_child_elements(self):
+        for name in ("figure.svg", "page.xhtml", "page.xht"):
+            prefix = "" if name.endswith(".svg") else XHTML_HEAD
+            for tag in ("style", "script", "s:script", "s:style"):
+                with self.subTest(name=name, tag=tag):
+                    body = f'<{tag}>/* <image href = "//cdn.example.invalid/i.png"/> */</{tag}>'
+                    self.assertIn(Finding(name, "external image href //cdn.example.invalid/i.png"),
+                                  scan_html(name, prefix + body))
+
+    def test_xml_cdata_concatenates_with_adjacent_text(self):
+        for prefix in ("", "s:"):
+            for name in ("figure.svg", "page.xhtml", "page.xht"):
+                head = "" if name.endswith(".svg") else XHTML_HEAD
+                for tag, text in (
+                    ("style", '@import "ht<![CDATA[tps://cdn.example.invalid/a.css]]>";'),
+                    ("style", '@import "<![CDATA[//cdn.example.invalid/a.css]]>";'),
+                    ("style", '@import <![CDATA["data:text/css,a{}"]]>;'),
+                    ("script", 'fetch("ht<![CDATA[tps://cdn.example.invalid/a.js]]>")'),
+                ):
+                    with self.subTest(name=name, prefix=prefix, text=text):
+                        body = f"<{prefix}{tag}>{text}</{prefix}{tag}>"
+                        self.assertTrue(scan_html(name, head + body))
+
+    def test_mismatched_foreign_end_tag_cannot_restore_html_raw_text(self):
+        for outer, stray in (("svg", "math"), ("math", "svg")):
+            with self.subTest(outer=outer):
+                body = f"<{outer}></{stray}><style>/* <br><base href='/'> */</style></{outer}>"
+                self.assertIn(Finding("index.html", "refused embedded markup in style"),
+                              scan_html("index.html", CSP_HEAD + body))
+
+    def test_local_svg_candidate_does_not_hide_later_targets(self):
+        image = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'/%3E"
+        for tag, name in (("img", "srcset"), ("source", "srcset"), ("link", "imagesrcset")):
+            with self.subTest(tag=tag):
+                value = f"small.png 1x, {image} 2x, {image} 3x"
+                self.assertEqual([], scan_html("index.html", CSP_HEAD + f'<{tag} {name}="{value}">'))
+                for target in ("https://cdn.example.invalid/x", "http://www.w3.org/2000/svg"):
+                    mixed = f"{value}, {target} 4x"
+                    self.assertTrue(scan_html("index.html", CSP_HEAD + f'<{tag} {name}="{mixed}">'))
+
     def test_allows_clean_css_comments_local_urls_and_svg_data_namespace(self):
         css = "\n".join([
             "/* Licence: https://scripts.sil.org/OFL and //cdn.example.invalid */",

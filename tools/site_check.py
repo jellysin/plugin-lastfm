@@ -97,6 +97,12 @@ SCRIPT_EMBEDDED = re.compile(
 )
 SVG_DATA = re.compile(r"""\s*+["']?\s*+data:image/svg\+xml[;,]""", re.IGNORECASE)
 SVG_NAMESPACE = re.compile(r"""http://www\.w3\.org/(?:2000/svg|1999/xlink)(?=["'\s>%\\]|$)""")
+SVG_CANDIDATE = re.compile(r"(?<![^, \t\n\f\r])data:image/svg\+xml[;,][^ \t\n\f\r]*+", re.IGNORECASE)
+SVG_DECLARATION = re.compile(
+    r"""xmlns(?:(?::|%3a)[\w.-]+)?(?:=|%3d)(?:["']|%22|%27)"""
+    r"""http://www\.w3\.org/(?:2000/svg|1999/xlink)(?=["']|%22|%27)""",
+    re.IGNORECASE,
+)
 XML_COMMENT = re.compile(r"<!--(?:.*?-->|.*\Z)", re.DOTALL)
 # url( with each letter plain or as a CSS escape, after CSS input preprocessing.
 CSS_URL_NAME = (
@@ -289,6 +295,10 @@ def value_is_external(tag: str, name: str, value: str) -> bool:
     # A data URI in a list or script must never hide the next target.
     single_image = (tag, name) in {("img", "src"), ("image", "href"), ("image", "xlink:href")}
     cleaned = without_svg_text(value) if single_image and value.lstrip().lower().startswith("data:") else value
+    if name in {"srcset", "imagesrcset"}:
+        # Only the declaration in a single data URL is inert. Never strip
+        # comments across candidates or hide a real request to that host.
+        cleaned = SVG_CANDIDATE.sub(lambda match: SVG_DECLARATION.sub("", match.group()), value)
     joined = re.sub(r"[\t\r\n]", "", cleaned)
     if is_external_url(cleaned) or any(
         next(embedded_urls(text), None) is not None for text in (cleaned, joined)
@@ -472,7 +482,11 @@ class HTMLScanner(HTMLParser):
         self.findings: list[Finding] = []
         self._raw_tag: str | None = None
         self._raw_chunks: list[str] = []
-        self._foreign_depth = 0
+        # XML script/style content consists of markup, text and CDATA.
+        # Let the parser emit each node, including nested resource tags.
+        if self.is_xml:
+            self.CDATA_CONTENT_ELEMENTS = ()
+        self._foreign_roots: list[str] = []
         self._csp_count = 0
         self._head_csp_matched = False
         if self.needs_csp:
@@ -493,7 +507,9 @@ class HTMLScanner(HTMLParser):
         lower_tag = tag.lower()
         name = lower_tag.rpartition(":")[2]
         if name in {"svg", "math"}:
-            self._foreign_depth += 1
+            self._foreign_roots.append(name)
+        if name == "plaintext" and (self.is_xml or self._foreign_roots):
+            self._add("refused plaintext in foreign content")
         attributes = attribute_map(attrs)
         is_csp = (
             self.needs_csp
@@ -539,7 +555,13 @@ class HTMLScanner(HTMLParser):
         if self._raw_tag is not None:
             self._raw_chunks.append(data)
 
+    def handle_comment(self, data: str) -> None:
+        if self._raw_tag is not None:
+            self._add(f"refused HTML comment in {self._raw_tag}")
+
     def handle_pi(self, data: str) -> None:
+        if self._raw_tag is not None:
+            self._add(f"refused processing instruction in {self._raw_tag}")
         urls = list(embedded_urls(html.unescape(data)))
         for url in urls:
             self._add(f"external processing instruction {shown(url)}")
@@ -551,33 +573,34 @@ class HTMLScanner(HTMLParser):
             self._add("refused entity declaration")
 
     def unknown_decl(self, data: str) -> None:
-        # Only XML has CDATA sections; HTML ends one at the first ">" and reads the rest as markup.
-        if self.is_xml:
-            self.handle_data(data)
-        else:
+        if not self.is_xml or not data.startswith("CDATA["):
             self._add("refused marked section")
+            return
+        payload = data.removeprefix("CDATA[")
+        if self._raw_tag and f"</{self._raw_tag}" in payload.lower():
+            self._add(f"refused CDATA in {self._raw_tag}")
+        self.handle_data(payload)
 
     def handle_endtag(self, tag: str) -> None:
         name = tag.lower().rpartition(":")[2]
-        if name in {"svg", "math"} and self._foreign_depth:
-            self._foreign_depth -= 1
+        if self._foreign_roots and name == self._foreign_roots[-1]:
+            self._foreign_roots.pop()
         if name == self._raw_tag:
             self._finish_raw()
 
     def _finish_raw(self) -> None:
         # Character references count in XML and in SVG inside HTML, so both readings are scanned.
         text = "".join(self._raw_chunks)
-        # HTMLParser stops at the first closing tag. XML CDATA and escaped
-        # script data can keep a browser in the element beyond that point.
-        if "<![CDATA[" in text and (not self.is_xml or text.rfind("<![CDATA[") > text.rfind("]]>")):
+        # A foreign CDATA section can contain a literal HTML closing tag.
+        if not self.is_xml and "<![CDATA[" in text:
             self._add(f"refused CDATA in {self._raw_tag}")
         if "<!--" in text:
             self._add(f"refused HTML comment in {self._raw_tag}")
-        if "<?" in text and (self.is_xml or self._foreign_depth):
+        if "<?" in text and (self.is_xml or self._foreign_roots):
             self._add(f"refused processing instruction in {self._raw_tag}")
         # Browsers can parse child tags in foreign style/script elements
         # even where HTMLParser would return only CSS or JavaScript text.
-        if self._foreign_depth and not self.is_xml and re.search(r"<[A-Za-z]", text):
+        if self._foreign_roots and not self.is_xml and re.search(r"<[A-Za-z]", text):
             self._add(f"refused embedded markup in {self._raw_tag}")
         found: list[Finding] = []
         for reading in dict.fromkeys((text, html.unescape(text))):
