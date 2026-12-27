@@ -37,8 +37,9 @@ changelog compares 0.6.1 against it.
 
 ## Published release
 
-The release is immutable and has eight files, four artifacts and a signature bundle for
-each:
+`gh release view v0.6.1 -R jellysin/plugin-lastfm --json isDraft,isImmutable,publishedAt,assets`
+returned `isDraft: false`, `isImmutable: true`, `publishedAt: 2026-12-26T17:49:03Z` and eight
+assets, four artifacts and a signature bundle for each:
 
 | Asset | SHA-256 |
 | :--- | :--- |
