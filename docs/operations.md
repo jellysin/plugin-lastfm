@@ -453,9 +453,11 @@ oldest previously used tracks fill the remainder so the playlist never shrinks.
 
 ## Library and clients
 
-The plugin writes no Last.fm metadata, tags or artwork into the Jellyfin library and
-adds no entry to a library's provider settings. Jellyfin's own similar-item rows are
-unchanged. Personal history and recommendations use user-scoped state.
+When enabled for a music library, the Last.fm metadata providers can add
+artist biographies, album wikis and release dates to Jellyfin. They leave
+MusicBrainz IDs and artwork unchanged. See [metadata settings](guide.md#what-metadata-needs).
+Jellyfin's own similar-item rows are unchanged. Personal history and
+recommendations use user-scoped state.
 
 Use the browser dashboard for account management, insights and external discovery.
 Jellyfin's plugin administration page is administrator-only. Native client support

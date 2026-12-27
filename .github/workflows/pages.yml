@@ -12,7 +12,6 @@ on:
       - mkdocs.yml
       - '.config/docs/**'
       - tools/site_check.py
-      - 'tests/python/*site_check*'
       - .github/workflows/pages.yml
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -22,24 +21,28 @@ on:
       - mkdocs.yml
       - '.config/docs/**'
       - tools/site_check.py
-      - 'tests/python/*site_check*'
       - .github/workflows/pages.yml
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Queue the entire build and deployment together. Pushes and manual runs on
+# main share one queue. Only a pull request can cancel its own earlier build.
+concurrency:
+  group: pages-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     name: Documentation site build
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    concurrency:
-      group: pages-build-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A delayed event can replace a newer pending run. Publish current main.
+          ref: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.ref || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -67,10 +70,6 @@ jobs:
     permissions:
       pages: write
       id-token: write
-    # Pages accepts one deployment at a time; a running one is never cut off.
-    concurrency:
-      group: pages
-      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

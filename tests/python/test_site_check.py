@@ -98,6 +98,17 @@ class UrlClassificationTests(unittest.TestCase):
 
 
 class HtmlAndCssScanTests(unittest.TestCase):
+    def test_pages_serializes_publication_and_keeps_pull_requests_separate(self):
+        workflow = (ROOT / ".github/workflows/pages.yml").read_text(encoding="utf-8")
+        settings, jobs = workflow.split("\njobs:\n", 1)
+        self.assertIn("\nconcurrency:\n", settings)
+        self.assertIn("group: pages-${{ github.event.pull_request.number || github.ref }}", settings)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", settings)
+        self.assertNotIn("concurrency:", jobs)
+        publish = "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
+        self.assertIn("ref: ${{ " + publish + " && github.ref || github.sha }}", jobs)
+        self.assertEqual(2, jobs.count("if: " + publish + "\n"))
+
     def test_each_planted_html_case_produces_its_expected_finding(self):
         for label, snippet, expected in PLANTED_HTML_CASES:
             with self.subTest(case=label):
@@ -224,6 +235,16 @@ class HtmlAndCssScanTests(unittest.TestCase):
         self.assertEqual([], scan_html("figure.svg", "<svg><style/><script/></svg>"))
         entity = '<!DOCTYPE svg [<!ENTITY a "text">]><svg/>'
         self.assertEqual([Finding("figure.svg", "refused entity declaration")], scan_html("figure.svg", entity))
+
+    def test_xml_cdata_cannot_hide_a_closing_tag_from_the_scanner(self):
+        for name in ("figure.svg", "page.xhtml", "page.xht"):
+            prefix = "" if name.endswith(".svg") else CSP_HEAD
+            for tag in ("style", "script"):
+                with self.subTest(name=name, tag=tag):
+                    body = f"<svg><{tag}><![CDATA[/* </{tag}> */ x]]></{tag}></svg>"
+                    self.assertIn(Finding(name, f"refused CDATA in {tag}"), scan_html(name, prefix + body))
+                    clean = f"<svg><{tag}><![CDATA[/* local */]]></{tag}></svg>"
+                    self.assertEqual([], scan_html(name, prefix + clean))
 
     def test_long_hostile_input_takes_linear_time(self):
         probe_started = time.perf_counter()

@@ -22,6 +22,13 @@ class DirectoryAndCliTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
 
+    def test_css_surrogate_diagnostic_is_utf8(self):
+        (self.root / "index.html").write_text(site_check.CLEAN_HTML, encoding="utf-8")
+        (self.root / "site.css").write_text(r'@import "data:text/css,\d800";', encoding="utf-8")
+        code, _, errors = run([str(self.root)])
+        self.assertEqual(1, code)
+        self.assertIn("refused css import data:text/css,\ufffd".encode("utf-8"), errors.encode("utf-8"))
+
     def test_clean_directory_with_html_htm_css_and_svg_exits_zero(self):
         site = self.root / "site"
         (site / "assets").mkdir(parents=True)

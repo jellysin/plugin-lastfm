@@ -104,13 +104,13 @@ CSS_URL_NAME = (
     r"(?:\\?r|\\0{0,4}[57]2[ \t\n]?)"
     r"(?:\\?l|\\0{0,4}[46]c[ \t\n]?)\("
 )
-CSS_ESCAPE_TOKEN = r"\\(?:[0-9a-f]{1,6}+[ \t\n]?+|.)"
+CSS_ESCAPE_PATTERN = r"\\(?:[0-9a-f]{1,6}+[ \t\n]?+|.)"
 CSS_TOKEN = re.compile(
     r"(?P<comment>/\*.*?(?:\*/|\Z))"
     r"|(?P<name>" + CSS_URL_NAME + r""")(?P<bare>\s*+(?!["'])(?P<bare_body>(?:\\.|[^)\\])*+)\)?)"""
-    r"|(?P<escape>" + CSS_ESCAPE_TOKEN + r")"
-    r'|(?P<string>"(?P<dq>(?:' + CSS_ESCAPE_TOKEN + r'|[^"\\\n])*+)"?'
-    r"|'(?P<sq>(?:" + CSS_ESCAPE_TOKEN + r"|[^'\\\n])*+)'?)",
+    r"|(?P<escape>" + CSS_ESCAPE_PATTERN + r")"
+    r'|(?P<string>"(?P<dq>(?:' + CSS_ESCAPE_PATTERN + r'|[^"\\\n])*+)"?'
+    r"|'(?P<sq>(?:" + CSS_ESCAPE_PATTERN + r"|[^'\\\n])*+)'?)",
     re.IGNORECASE | re.DOTALL,
 )
 CSS_ESCAPE = re.compile(r"\\(?:([0-9a-f]{1,6})[ \t\n]?|(\n)|(.))", re.IGNORECASE)
@@ -304,7 +304,7 @@ def decode_css_escape(match: re.Match[str]) -> str:
         code = int(digits, 16)
         if 0 < code < 0x20:
             return ""
-        return chr(code) if 0 < code <= 0x10FFFF else "\ufffd"
+        return chr(code) if 0 < code <= 0x10FFFF and not 0xD800 <= code <= 0xDFFF else "\ufffd"
     return "" if line_break else literal
 
 
@@ -546,6 +546,12 @@ class HTMLScanner(HTMLParser):
     def _finish_raw(self) -> None:
         # Character references count in XML and in SVG inside HTML, so both readings are scanned.
         text = "".join(self._raw_chunks)
+        # HTMLParser stops at the first closing tag. XML CDATA and escaped
+        # script data can keep a browser in the element beyond that point.
+        if "<![CDATA[" in text and (not self.is_xml or text.rfind("<![CDATA[") > text.rfind("]]>")):
+            self._add(f"refused CDATA in {self._raw_tag}")
+        if self._raw_tag == "script" and "<!--" in text:
+            self._add("refused HTML comment in script")
         found: list[Finding] = []
         for reading in dict.fromkeys((text, html.unescape(text))):
             if self._raw_tag == "style":
