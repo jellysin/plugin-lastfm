@@ -283,7 +283,7 @@ class HtmlAndCssScanTests(unittest.TestCase):
                 ):
                     with self.subTest(name=name, prefix=prefix, text=text):
                         body = f"<{prefix}{tag}>{text}</{prefix}{tag}>"
-                        self.assertTrue(scan_html(name, head + body))
+                        self.assertTrue(scan_html(name, head + body + ("</head></html>" if head else "")))
 
     def test_mismatched_foreign_end_tag_cannot_restore_html_raw_text(self):
         for outer, stray in (("svg", "math"), ("math", "svg")):
@@ -301,6 +301,26 @@ class HtmlAndCssScanTests(unittest.TestCase):
                 for target in ("https://cdn.example.invalid/x", "http://www.w3.org/2000/svg"):
                     mixed = f"{value}, {target} 4x"
                     self.assertTrue(scan_html("index.html", CSP_HEAD + f'<{tag} {name}="{mixed}">'))
+
+    def test_xml_processing_instructions_and_cdata_end_at_xml_delimiters(self):
+        for name in ("figure.svg", "page.xhtml", "page.xht"):
+            root = "<svg>" if name == "figure.svg" else XHTML_HEAD + "</head><body>"
+            end = "</svg>" if name == "figure.svg" else "</body></html>"
+            for marker in ("<?x ><a href='?>", "<![CDATA[] ]><a href=']]>"):
+                with self.subTest(name=name, marker=marker):
+                    body = marker + """<image href="https://cdn.example.invalid/x.png"/><!-- ' -->"""
+                    self.assertIn(Finding(name, "external image href https://cdn.example.invalid/x.png"),
+                                  scan_html(name, root + body + end))
+
+    def test_xml_rejects_malformed_documents_and_external_subsets(self):
+        for body in ("<svg><image></svg>", '<!DOCTYPE svg SYSTEM "https://cdn.example.invalid/dtd"><svg/>'):
+            with self.subTest(body=body):
+                self.assertTrue(scan_html("figure.svg", body))
+
+    def test_prefixed_xhtml_meta_is_still_a_duplicate_policy(self):
+        extra = '<x:meta xmlns:x="http://www.w3.org/1999/xhtml" http-equiv="Content-Security-Policy" content=""/>'
+        page = XHTML_HEAD + extra + "</head></html>"
+        self.assertIn(Finding("page.xhtml", "duplicate Content-Security-Policy meta"), scan_html("page.xhtml", page))
 
     def test_allows_clean_css_comments_local_urls_and_svg_data_namespace(self):
         css = "\n".join([
@@ -341,7 +361,7 @@ class HtmlAndCssScanTests(unittest.TestCase):
             prefix = "" if name.endswith(".svg") else XHTML_HEAD
             for body in (f"<![CDATA[a {{ fill: url({address}); }}]]>", "a { fill: url(&#47;/cdn.example.invalid/a); }"):
                 with self.subTest(name=name, body=body):
-                    self.assertEqual([Finding(name, f"external css {address}")], scan_html(name, prefix + (style % body)))
+                    self.assertEqual([Finding(name, f"external css {address}")], scan_html(name, prefix + (style % body) + ("</head></html>" if prefix else "")))
         prefixed = f"<s:svg><s:style><![CDATA[a {{ fill: url({address}); }}]]></s:style></s:svg>"
         self.assertEqual([Finding("figure.svg", f"external css {address}")], scan_html("figure.svg", prefixed))
         nested = '<svg><s:style>@import "//cdn.example.invalid/n.css";<s:script>x</s:script></s:style></svg>'
@@ -362,7 +382,7 @@ class HtmlAndCssScanTests(unittest.TestCase):
                     body = f"<svg><{tag}><![CDATA[/* </{tag}> */ x]]></{tag}></svg>"
                     self.assertIn(Finding(name, f"refused CDATA in {tag}"), scan_html(name, prefix + body))
                     clean = f"<svg><{tag}><![CDATA[/* local */]]></{tag}></svg>"
-                    self.assertEqual([], scan_html(name, prefix + clean))
+                    self.assertEqual([], scan_html(name, prefix + clean + ("</head></html>" if prefix else "")))
 
     def test_long_hostile_input_takes_linear_time(self):
         probe_started = time.perf_counter()
@@ -412,6 +432,12 @@ class HtmlAndCssScanTests(unittest.TestCase):
                     target = site / relative_path
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text(content, encoding="utf-8")
+                    if target.suffix == ".svg" and "&#12;" in content:
+                        # XML 1.0 rejects form feed, even as a numeric character reference.
+                        column = content.index("&#12;")
+                        error = Finding(relative_path, f"malformed XML at line 1, column {column}")
+                        self.assertEqual([error], site_check.check_site(site)[0])
+                        continue
                     self.assertEqual([expected], site_check.check_site(site)[0])
 
     def test_check_site_accepts_clean_crlf_styles_in_real_files(self):
@@ -459,7 +485,7 @@ class ContentSecurityPolicyTests(unittest.TestCase):
         for page_name in ("index.html", "legacy.htm", "page.xhtml", "page.xht", "PAGE.XHTML", "Page.Xht"):
             self.assertEqual(
                 [Finding(page_name, "missing Content-Security-Policy meta")],
-                scan_html(page_name, "<!doctype html><html><head><title>x</title></head></html>"),
+                scan_html(page_name, "<!DOCTYPE html><html><head><title>x</title></head></html>"),
             )
         self.assertEqual([], scan_html("index.html", f"<!DOCTYPE HTML><html><head>{CSP_META}</head></html>"))
         for label, page, expected_detail in PLANTED_CSP_POSITION_CASES:

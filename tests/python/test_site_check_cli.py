@@ -140,7 +140,7 @@ class DirectoryAndCliTests(unittest.TestCase):
                 planted = "a { background: url(//cdn.example.invalid/a); }"
                 if suffix in {"html", "htm", "xhtml", "xht"}:
                     prefix = XHTML_HEAD if suffix in {"xhtml", "xht"} else CSP_HEAD
-                    planted = f"{prefix}<svg><style>{planted}</style></svg>"
+                    planted = f"{prefix}<svg><style>{planted}</style></svg></head></html>"
                 elif suffix != "css":
                     planted = f"<svg><style>{planted}</style></svg>"
                 (site / f"extra.{suffix}").write_text(planted, encoding="utf-8")

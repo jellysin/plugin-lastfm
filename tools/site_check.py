@@ -21,6 +21,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+from xml.parsers import expat
 
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_FILES = 10_000
@@ -205,7 +206,7 @@ PLANTED_NO_FORM_CSP_HTML = (
     '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; base-uri \'none\'"/>'
     "</head></html>"
 )
-PLANTED_XHTML = '<!doctype html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head></html>'
+PLANTED_XHTML = '<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head></html>'
 
 PLANTED_CSS = r"""
 body { background-image: u\72l(http://cdn.example.invalid/bg.png?x=1); }
@@ -482,10 +483,6 @@ class HTMLScanner(HTMLParser):
         self.findings: list[Finding] = []
         self._raw_tag: str | None = None
         self._raw_chunks: list[str] = []
-        # XML script/style content consists of markup, text and CDATA.
-        # Let the parser emit each node, including nested resource tags.
-        if self.is_xml:
-            self.CDATA_CONTENT_ELEMENTS = ()
         self._foreign_roots: list[str] = []
         self._csp_count = 0
         self._head_csp_matched = False
@@ -513,7 +510,7 @@ class HTMLScanner(HTMLParser):
         attributes = attribute_map(attrs)
         is_csp = (
             self.needs_csp
-            and lower_tag == "meta"
+            and (name if self.is_xml else lower_tag) == "meta"
             and attributes.get("http-equiv", "").strip().lower() == "content-security-policy"
         )
         if is_csp:
@@ -573,13 +570,23 @@ class HTMLScanner(HTMLParser):
             self._add("refused entity declaration")
 
     def unknown_decl(self, data: str) -> None:
-        if not self.is_xml or not data.startswith("CDATA["):
-            self._add("refused marked section")
-            return
-        payload = data.removeprefix("CDATA[")
-        if self._raw_tag and f"</{self._raw_tag}" in payload.lower():
-            self._add(f"refused CDATA in {self._raw_tag}")
-        self.handle_data(payload)
+        self._add("refused marked section")
+
+    def read_xml(self, text: str) -> None:
+        """Tokenize XML with Expat. No DTD subsets or external resources are needed."""
+        parser = expat.ParserCreate()
+        parser.StartDoctypeDeclHandler = check_xml_doctype
+        parser.StartElementHandler = lambda tag, attrs: self.handle_starttag(tag, list(attrs.items()))
+        parser.EndElementHandler = self.handle_endtag
+        parser.CharacterDataHandler = self.handle_data
+        parser.CommentHandler = self.handle_comment
+        parser.ProcessingInstructionHandler = lambda target, data: self.handle_pi(f"{target} {data}")
+        try:
+            parser.Parse(text, True)
+        except expat.ExpatError as error:
+            self._add(f"malformed XML at line {error.lineno}, column {error.offset}")
+        except SiteCheckError as error:
+            self._add(str(error))
 
     def handle_endtag(self, tag: str) -> None:
         name = tag.lower().rpartition(":")[2]
@@ -592,7 +599,9 @@ class HTMLScanner(HTMLParser):
         # Character references count in XML and in SVG inside HTML, so both readings are scanned.
         text = "".join(self._raw_chunks)
         # A foreign CDATA section can contain a literal HTML closing tag.
-        if not self.is_xml and "<![CDATA[" in text:
+        if (not self.is_xml and "<![CDATA[" in text) or (
+            self.is_xml and self._raw_tag and f"</{self._raw_tag}" in text.lower()
+        ):
             self._add(f"refused CDATA in {self._raw_tag}")
         if "<!--" in text:
             self._add(f"refused HTML comment in {self._raw_tag}")
@@ -626,10 +635,19 @@ class HTMLScanner(HTMLParser):
         return self.findings
 
 
+def check_xml_doctype(name: str, system: str | None, public: str | None, internal: int) -> None:
+    """Reject the subset before Expat reads any entity declaration."""
+    if system is not None or public is not None or internal:
+        raise SiteCheckError("refused entity declaration")
+
+
 def scan_html(source: str, text: str) -> list[Finding]:
     """Return the findings of one HTML, XHTML or SVG document."""
     scanner = HTMLScanner(source, text)
-    scanner.feed(text)
+    if scanner.is_xml:
+        scanner.read_xml(text)
+    else:
+        scanner.feed(text)
     return scanner.finish()
 
 

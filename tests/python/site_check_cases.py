@@ -505,31 +505,31 @@ REAL_FILE_PAGE_POLICY_CASES = (
     (
         "xhtml-without-policy",
         "page.xhtml",
-        '<!doctype html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head></html>',
+        '<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head></html>',
         Finding("page.xhtml", "missing Content-Security-Policy meta"),
     ),
     (
         "xht-without-policy",
         "page.xht",
-        '<!doctype html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head></html>',
+        '<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head></html>',
         Finding("page.xht", "missing Content-Security-Policy meta"),
     ),
     (
         "uppercase-xhtml-without-policy",
         "PAGE.XHTML",
-        "<!doctype html><html><head><title>x</title></head></html>",
+        "<!DOCTYPE html><html><head><title>x</title></head></html>",
         Finding("PAGE.XHTML", "missing Content-Security-Policy meta"),
     ),
     (
         "mixed-case-xht-without-policy",
         "Page.Xht",
-        "<!doctype html><html><head><title>x</title></head></html>",
+        "<!DOCTYPE html><html><head><title>x</title></head></html>",
         Finding("Page.Xht", "missing Content-Security-Policy meta"),
     ),
     (
         "xhtml-xml-prolog-and-self-closing-meta-refused",
         "xml-start.xhtml",
-        f'<?xml version="1.0"?><!doctype html><html xmlns="http://www.w3.org/1999/xhtml">'
+        f'<?xml version="1.0"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml">'
         f'<head><meta http-equiv="Content-Security-Policy" content="{SITE_CSP}"/></head></html>',
         Finding("xml-start.xhtml", NOT_FIRST_CSP),
     ),
