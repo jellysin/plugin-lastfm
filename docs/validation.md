@@ -232,6 +232,8 @@ Release [0.4.0](https://github.com/jellysin/plugin-lastfm/releases/tag/v0.4.0) w
 [validation/release-0.4.0.md](validation/release-0.4.0.md).
 Release [0.5.0](https://github.com/jellysin/plugin-lastfm/releases/tag/v0.5.0) was published on 2026-10-19; its record is
 [validation/release-0.5.0.md](validation/release-0.5.0.md).
+Release [0.6.1](https://github.com/jellysin/plugin-lastfm/releases/tag/v0.6.1) was published on 2026-12-26 in place of 0.6.0; its record is
+[validation/release-0.6.1.md](validation/release-0.6.1.md).
 The checks above are evidence for the commit they name.
 The separate Last.fm terms questions remain documented; no provider confirmation
 is claimed. Native client

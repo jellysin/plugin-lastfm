@@ -7,19 +7,23 @@ removing the plugin. If you run an older Last.fm plugin, follow
 
 ## Which version you get
 
-!!! note "These pages describe the versions after 0.5.0"
+These pages describe version 0.6.1 and later. Your Jellyfin version decides what
+the plugin catalog offers you:
 
-    Jellyfin's plugin catalog shows the version it installs. Version 0.5.0 runs
-    on Jellyfin 12.0 and later and has no **Last.fm** row in the user settings:
-    each user opens `/JellySin/Lastfm/` on the server instead. The
-    [releases page](https://github.com/jellysin/plugin-lastfm/releases) lists
-    what is published.
+- **Jellyfin 12.4 or later**: the newest version.
+- **Jellyfin 12.0 to 12.3**: version 0.5.0. It has no **Last.fm** row in the user
+  settings. Each user opens `/JellySin/Lastfm/` on the server, signs in to
+  Jellyfin there and selects **Connect Last.fm**.
+
+The catalog shows the version before you install it. Version 0.6.0 was never
+published. The [releases page](https://github.com/jellysin/plugin-lastfm/releases)
+lists every published version.
 
 ## Requirements
 
 - **Jellyfin 12.4 or later**: The plugin compiles against Jellyfin 12.4.0 and
-  supports Jellyfin 12.4 and newer releases. Jellyfin 10.11 and Jellyfin 12.0
-  to 12.3 are unsupported.
+  supports Jellyfin 12.4 and newer releases. On Jellyfin 12.0 to 12.3 only
+  version 0.5.0 and older install. Jellyfin 10.11 is unsupported.
 - **Jellyfin web client on the server**: Listeners open their Last.fm page from
   the Last.fm row in Jellyfin user settings (`#/mypreferencesmenu`). On a
   server that does not host the Jellyfin web client, that row is absent, while

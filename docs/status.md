@@ -8,7 +8,7 @@ the [releases page](https://github.com/jellysin/plugin-lastfm/releases).
 
 ## What is checked and on which Jellyfin versions
 
-!!! note "This page describes the versions after 0.5.0"
+!!! note "This page describes version 0.6.1 and later"
 
     For version 0.5.0, see [Which version you get](get-started.md#which-version-you-get).
 
@@ -45,7 +45,9 @@ checked.
 ### Checked on every release
 
 The release workflow signs the package with cosign and publishes build
-provenance and a list of its dependencies (SBOM) with it. See
+provenance and a list of its dependencies (SBOM) with it. Signature files are
+attached from version 0.6.1 on; older versions carry provenance and the list of
+dependencies only. See
 [Release readiness](release-readiness.md).
 
 ### Historical live Last.fm and earlier Jellyfin 12 observations

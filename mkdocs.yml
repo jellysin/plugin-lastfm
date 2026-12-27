@@ -77,10 +77,13 @@ validation:
     absolute_links: warn
     unrecognized_links: warn
 
+# An unsent draft kept in the repository as a record; it is no page for readers.
+exclude_docs: |
+  /lastfm-permission-request.md
+
 not_in_nav: |
   /adr/0*.md
   /validation/release-*.md
-  /lastfm-permission-request.md
 
 nav:
   - Home: index.md

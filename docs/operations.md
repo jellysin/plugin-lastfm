@@ -95,7 +95,7 @@ reached the server over `http`; return accepted; finished, connected. One accoun
 was stored. Last.fm therefore sent the browser back to an address it cannot reach
 itself. That trial delivered no scrobble; no listen was played in it.
 The [API terms review](lastfm-api.md) records the storage,
-attribution and display requirements. The [optional clarification enquiry](lastfm-permission-request.md)
+attribution and display requirements. The [optional clarification enquiry](https://github.com/jellysin/plugin-lastfm/blob/main/docs/lastfm-permission-request.md)
 is not sent, by decision of 2026-10-12; no separate written approval has been obtained or is implied by these
 tests. Account connection uses the registered application's documented API flow.
 

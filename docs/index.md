@@ -30,7 +30,8 @@ https://raw.githubusercontent.com/jellysin/repo/main/manifest.json
 
 ## Start here
 
-These steps are for versions after 0.5.0. If the catalog offers you 0.5.0,
+These steps are for version 0.6.1 and later. If your server still runs
+Jellyfin 12.0 to 12.3, its catalog offers you 0.5.0, and
 [Which version you get](get-started.md#which-version-you-get) names the
 differences.
 
