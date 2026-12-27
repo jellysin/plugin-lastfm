@@ -97,8 +97,9 @@ Each Jellyfin listener manages their own Last.fm account and preferences.
 
 1. Confirm that your account shows as connected and scrobbling is enabled under
    **User settings > Last.fm > Connection**.
-2. Start playing a music track longer than 30 seconds from an allowed Jellyfin
-   library in a client that reports playback to the server.
+2. Start playing a music track longer than the minimum length set by the
+   administrator (30 seconds unless changed) from an allowed Jellyfin library in
+   a client that reports playback to the server.
 3. Check **Now playing** on your Last.fm profile. A now-playing update is sent
    as soon as playback reports start. In the Jellyfin server log, an accepted
    update writes `Playing-now update for user ...: Last.fm accepted it.`
@@ -116,11 +117,12 @@ Each Jellyfin listener manages their own Last.fm account and preferences.
 ## Removal
 
 1. To remove your personal state before uninstalling, open **User settings >
-   Last.fm > Connection** and select **Disconnect**. Disconnecting cancels work
-   for your account and deletes your local plugin state, including session
-   data, private caches, pending delivery and any local scrobble log. It does
-   not remove plays already sent to Last.fm or undo Jellyfin favourites,
-   imported aggregate counts, library metadata or playlists.
+   Last.fm > Connection**, select **Disconnect**, and confirm with **Disconnect
+   and clear plugin data**. Disconnecting cancels work for your account and
+   deletes your local plugin state, including session data, private caches,
+   pending delivery and any local scrobble log. It does not remove plays
+   already sent to Last.fm or undo Jellyfin favourites, imported aggregate
+   counts, library metadata or playlists.
 2. In **Dashboard > Plugins**, uninstall **JellySin Last.fm** and restart
    Jellyfin.
 3. Uninstalling in Jellyfin removes the plugin program files only. The plugin

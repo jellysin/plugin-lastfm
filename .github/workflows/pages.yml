@@ -12,6 +12,7 @@ on:
       - mkdocs.yml
       - '.config/docs/**'
       - tools/site_check.py
+      - 'tests/python/*site_check*'
       - .github/workflows/pages.yml
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -21,6 +22,7 @@ on:
       - mkdocs.yml
       - '.config/docs/**'
       - tools/site_check.py
+      - 'tests/python/*site_check*'
       - .github/workflows/pages.yml
   workflow_dispatch:
 

@@ -12,6 +12,7 @@ site_dir: build/site
 
 theme:
   name: material
+  custom_dir: .config/docs/overrides
   # Colours and fonts come from docs/stylesheets/site.css. `font: false` stops
   # the runtime font download; the site serves Inter and JetBrains Mono itself.
   font: false

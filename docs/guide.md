@@ -11,7 +11,7 @@ JellySin Last.fm**.
 
 ## Scrobbling
 
-### What it does
+### What scrobbling does
 
 - Sends now-playing updates when playback starts and scrobbles completed plays
   from actual observed listening time. Pauses and seeks do not count.
@@ -34,7 +34,7 @@ JellySin Last.fm**.
   opt into a local **Scrobble log** (capped at 10,000 delivered entries per
   user, downloadable as JSON or RFC 4180 CSV; turning it off deletes the file).
 
-### Where to find it
+### Where to find scrobbling
 
 - Listener controls, exclusions, **Delivery status** and **Scrobble log**:
   **User settings > Last.fm > Connection**.
@@ -43,7 +43,7 @@ JellySin Last.fm**.
 - Automatic retry runner: **Dashboard > Scheduled Tasks > Retry Last.fm
   scrobble delivery** (runs at server start and every minute by default).
 
-### What it needs
+### What scrobbling needs
 
 - A connected Last.fm account with scrobbling enabled.
 - A usable server Last.fm application (included in release builds).
@@ -52,7 +52,7 @@ JellySin Last.fm**.
   For clients that report only start and stop events, server once-a-second
   position ticks count up to the stop position once the stop report arrives.
 
-### Limits
+### Limits of scrobbling
 
 - Clients that send no playback events to Jellyfin produce no listens. Plays
   made offline and reported later only as a play count or last-played date
@@ -76,7 +76,7 @@ JellySin Last.fm**.
 
 ## Favourites
 
-### What it does
+### What favourites do
 
 - Synchronizes Last.fm loved tracks and Jellyfin favourites for opted-in users.
 - Starts with an additive merge that adds missing items to each side without
@@ -90,7 +90,7 @@ JellySin Last.fm**.
   loved-track snapshots and matches in memory, and triggers a non-blocking run
   after every Jellyfin library scan.
 
-### Where to find it
+### Where to find favourites
 
 - Opt-in toggle, manual **Sync now** and removal review: **User settings >
   Last.fm > Favourites**.
@@ -98,12 +98,12 @@ JellySin Last.fm**.
   Last.fm favourites** (runs at server start and every 5 minutes by default)
   and automatically after library scans.
 
-### What it needs
+### What favourites need
 
 - A connected Last.fm account with favourite synchronization enabled.
 - Accessible matching tracks in Jellyfin music libraries.
 
-### Limits
+### Limits of favourites
 
 - Large collections take several 200-track runs to finish their first pass.
 - One account can hold at most 10,000 Jellyfin favourites and 10,000 Last.fm
@@ -120,7 +120,7 @@ JellySin Last.fm**.
 
 ## Listening history and insights
 
-### What it does
+### What listening history and insights do
 
 - Shows your recent Last.fm listens, listening overview statistics, and top
   tracks, top artists and top albums for Last.fm's supported chart periods.
@@ -133,21 +133,21 @@ JellySin Last.fm**.
   in-flight playback snapshot does not overwrite imported counts, while still
   allowing a deliberate later reset in Jellyfin.
 
-### Where to find it
+### Where to find listening history and insights
 
 - Overview statistics and top charts: **User settings > Last.fm > Your
   listening**.
 - Recent listening history and **Import play counts**: **User settings >
   Last.fm > History**.
 
-### What it needs
+### What listening history and insights need
 
 - A connected Last.fm account.
 - For play-count import: accessible matching tracks in Jellyfin, completion of
   the two-stage preview (aggregate counts, then verified listening dates), and
   explicit confirmation before the preview expires.
 
-### Limits
+### Limits of listening history and insights
 
 - Top charts cover Last.fm's fixed supported periods only, not custom date
   ranges or Last.fm Pro reports.
@@ -163,7 +163,7 @@ JellySin Last.fm**.
 
 ## Discovery
 
-### What it does
+### What discovery does
 
 - Uses Last.fm track and artist similarity to surface music related to your
   listening or chosen library seeds.
@@ -172,17 +172,17 @@ JellySin Last.fm**.
 - Lets you search accessible items in your Jellyfin library to pick a starting
   seed.
 
-### Where to find it
+### Where to find discovery
 
 - **User settings > Last.fm > Discover**.
 
-### What it needs
+### What discovery needs
 
 - A connected Last.fm account.
 - Access to at least one Jellyfin music library for playable local matches and
   library seed search.
 
-### Limits
+### Limits of discovery
 
 - Playable results include only Jellyfin items the signed-in user is allowed to
   access.
@@ -196,7 +196,7 @@ JellySin Last.fm**.
 
 ## Playlists
 
-### What it does
+### What playlists do
 
 - Generates private Jellyfin playlists owned by the requesting user from saved
   recipes: loved tracks, top tracks, similarity or discovery.
@@ -207,7 +207,7 @@ JellySin Last.fm**.
 - Resolves full playlist membership before writing and records pending updates
   on disk so interrupted writes recover automatically on server restart.
 
-### Where to find it
+### Where to find playlists
 
 - Recipe creation, management and interrupted-update review: **User settings >
   Last.fm > Playlists**.
@@ -217,12 +217,12 @@ JellySin Last.fm**.
   Refresh Last.fm playlists** (runs at server start and every 5 minutes by
   default).
 
-### What it needs
+### What playlists need
 
 - A connected Last.fm account.
 - Accessible matching tracks in your Jellyfin music libraries.
 
-### Limits
+### Limits of playlists
 
 - An account can keep at most 20 playlist recipes.
 - Playlists hold 1 to 200 accessible local Jellyfin tracks (subject to the
@@ -240,7 +240,7 @@ JellySin Last.fm**.
 
 ## Metadata
 
-### What it does
+### What metadata does
 
 - Adds remote metadata providers for music artists and music albums that write
   artist biographies, album wikis and album release dates (`PremiereDate` and
@@ -252,7 +252,7 @@ JellySin Last.fm**.
   locally from item names when the page renders without network, database or
   disk calls.
 
-### Where to find it
+### Where to find metadata
 
 - Metadata fetcher toggles per music library: **Dashboard > Libraries > Manage
   library > Metadata downloaders** (under **Music Artists** and **Music
@@ -260,7 +260,7 @@ JellySin Last.fm**.
 - External Last.fm links: the external links section of music artist and album
   detail pages in Jellyfin.
 
-### What it needs
+### What metadata needs
 
 - External links need only an enabled plugin and non-empty names (plus an album
   artist on albums); they need no user connection and no API key.
@@ -270,7 +270,7 @@ JellySin Last.fm**.
   stay off until an administrator ticks **Last.fm** and refreshes metadata; see
   [Last.fm API boundaries](lastfm-api.md#metadata-providers-and-stored-data).
 
-### Limits
+### Limits of metadata
 
 - Downloads no artist, album or track artwork or images; clause 5.1.8 of the
   Last.fm API terms excludes images and artwork.
