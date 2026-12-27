@@ -4,7 +4,9 @@
     "github>plurano/horistes",
     "helpers:pinGitHubActionDigests"
   ],
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "rangeStrategy": "pin",
   "prConcurrentLimit": 5,
   "labels": [
