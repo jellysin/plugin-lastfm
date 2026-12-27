@@ -188,6 +188,17 @@ class HtmlAndCssScanTests(unittest.TestCase):
         """
         self.assertEqual([], scan_html("guide/index.html", page))
 
+    def test_xhtml_self_closing_policy_is_checked(self):
+        prefix = '<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head>'
+        for suffix in ("xhtml", "xht"):
+            for close in ("/>", " />"):
+                name = f"index.{suffix}"
+                with self.subTest(name=name, close=close):
+                    page = prefix + CSP_META[:-1] + close + "</head><body/></html>"
+                    self.assertEqual([], scan_html(name, page))
+                    unsafe = page.replace("default-src 'self'", "default-src *")
+                    self.assertIn(Finding(name, "refused Content-Security-Policy source default-src *"), scan_html(name, unsafe))
+
     def test_allows_clean_css_comments_local_urls_and_svg_data_namespace(self):
         css = "\n".join([
             "/* Licence: https://scripts.sil.org/OFL and //cdn.example.invalid */",

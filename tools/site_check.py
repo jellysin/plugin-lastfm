@@ -79,7 +79,7 @@ HEAD_CSP_META = re.compile(
     r"\A[ \t\r\n\f]*+(?i:<!doctype html>)[ \t\r\n\f]*+"
     r'<html(?:[ \t\r\n\f]++[a-zA-Z_:][a-zA-Z0-9:._-]*+="[^"<>]*+")*+[ \t\r\n\f]*+>'
     r"[ \t\r\n\f]*+<head>[ \t\r\n\f]*+"
-    r'<meta http-equiv="Content-Security-Policy" content="(?P<policy>[^"<>]*+)">'
+    r'<meta http-equiv="Content-Security-Policy" content="(?P<policy>[^"<>]*+)"[ \t\r\n\f]*+/?>'
 )
 CSP_SPACE = re.compile(r"[ \t\r\n\f]+")
 IGNORED_IN_URL = re.compile(r"[\x00-\x20]+")
