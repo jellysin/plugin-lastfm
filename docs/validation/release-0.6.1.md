@@ -89,7 +89,8 @@ On 2026-12-27 at 14:24 UTC a fresh Jellyfin 12.4.0 server (image digest
 repository root:
 
 ```sh
-python3 tests/integration/catalog_install.py --version 0.6.1.0 --server 12.4 \
+python3 tests/integration/catalog_install.py --version 0.6.1.0 \
+  --image jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771 \
   --report build/catalog-install-0.6.1.json
 ```
 
