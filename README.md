@@ -9,9 +9,12 @@ Send your Jellyfin plays to Last.fm and keep favourites in sync across both serv
 
 **[Install and connect](https://jellysin.github.io/plugin-lastfm/get-started/)** · [Check your first play](https://jellysin.github.io/plugin-lastfm/get-started/#first-check-that-a-play-arrives) · [Feature guide](https://jellysin.github.io/plugin-lastfm/guide/)
 
-The current plugin requires **Jellyfin 12.4 or later**. The catalog offers
-version 0.5.0 to Jellyfin 12.0–12.3 servers. If you already use another
-Last.fm plugin, [follow the migration guide](docs/migration.md) first.
+On **Jellyfin 12.4 or later**, follow the steps below for plugin 0.6.1 and later.
+On **Jellyfin 12.0–12.3**, the catalog offers plugin 0.5.0. Follow the
+[0.5.0 connection instructions](https://jellysin.github.io/plugin-lastfm/get-started/#which-version-you-get).
+Each user signs in at `/JellySin/Lastfm/` on the server because this version has no Last.fm row in user settings.
+
+If you already use another Last.fm plugin, [follow the migration guide](docs/migration.md) first.
 
 <div align="center">
   <img src="docs/assets/plugin-lastfm-readme-banner.svg" alt="JellySin Last.fm — Last.fm music integration for Jellyfin 12" height="120" />
@@ -21,7 +24,7 @@ Last.fm plugin, [follow the migration guide](docs/migration.md) first.
 
 <a id="installation-after-the-first-release"></a>
 
-### Install from the JellySin catalog
+### Install from the JellySin catalog on Jellyfin 12.4 or later
 
 1. In **Dashboard > Plugins > Manage Repositories**, choose **New Repository**
    and add the **JellySin Plugin Repository** with this address:
