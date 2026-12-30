@@ -4,8 +4,8 @@ repository:
   owner: jellysin
   name: plugin-lastfm
   visibility: public
-  description: "Last.fm integration for Jellyfin 12"
-  homepage: ""
+  description: "Send your Jellyfin plays to Last.fm and keep favourites in sync across both services."
+  homepage: "https://jellysin.github.io/plugin-lastfm/"
   topics: []
 profiles:
   - app-service

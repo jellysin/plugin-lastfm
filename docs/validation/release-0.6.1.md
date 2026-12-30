@@ -80,8 +80,30 @@ passed, and it merged on 2026-12-26 at 18:44:46 UTC as `50e8886`. Read back at 1
 `https://raw.githubusercontent.com/jellysin/repo/main/manifest.json` listed 0.6.1.0 with
 `targetAbi` 12.4.0.0 and the MD5 above, next to 0.5.0.0, 0.4.0.0, 0.2.0.0 and 0.1.0.0.
 
-An install from the live catalog on a Jellyfin 12.4 server had not been run when this
-record was written.
+## Catalog install
+
+On 2026-12-27 at 14:24 UTC a fresh Jellyfin 12.4.0 server (image digest
+`sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771`) installed
+0.6.1.0 from `https://raw.githubusercontent.com/jellysin/repo/main/manifest.json`.
+`tests/integration/catalog_install.py` made the check. To repeat it, run this from the
+repository root:
+
+```sh
+python3 tests/integration/catalog_install.py --version 0.6.1.0 \
+  --image jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771 \
+  --report build/catalog-install-0.6.1.json
+```
+
+- Before the install the server listed no JellySin plugin.
+- After the install it listed `JellySin Last.fm` 0.6.1.0 with status `Restart`.
+- After each of two restarts it listed only that version, as `Active`.
+- The installed `JellySin.Plugin.Lastfm.dll` has SHA-256
+  `2ecc72b1f563366663a899aaf81079989a4eba4829a60dd2dc6de591de0ab977`, the digest of the
+  same file inside the published `plugin-lastfm-0.6.1.zip`.
+
+The check also refuses when it should: a second run with `--plant none-installed`, which
+judges the empty listing from before the install, failed and named that listing. Neither
+run connected a Last.fm account or played music.
 
 ## Release workflows afterwards
 

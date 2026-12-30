@@ -76,10 +76,13 @@ A fresh Jellyfin 12.2.0 server (image digest
 the release from `https://raw.githubusercontent.com/jellysin/repo/main/manifest.json` on
 2026-11-10, which listed 0.5.0.0, 0.4.0.0, 0.2.0.0 and 0.1.0.0.
 `tests/integration/catalog_install.py` makes this check with the startup wizard and
-client of `tools/smoke.py`. This command, run from the repository root, passed:
+client of `tools/smoke.py`. The runs of that day used `--server 12.2` and passed; the
+commands below pin the same image by digest, because the script no longer has a server
+named `12.2`. To repeat it, run this from the repository root:
 
 ```sh
-python3 tests/integration/catalog_install.py --version 0.5.0.0 --server 12.2 \
+python3 tests/integration/catalog_install.py --version 0.5.0.0 \
+  --image jellyfin/jellyfin:12.2@sha256:357724bf0ae27a672c7cbaa899db2d9abeb13dbd8657ccce750258a4c059d037 \
   --report build/catalog-install-0.5.0.json
 ```
 
@@ -112,12 +115,13 @@ uncommitted version of the script failed because the catalog on `main` did not o
 0.5.0.0: the same install request answered 404. After the merge, `--plant
 none-installed` makes the script judge the listing from before the install in place of
 the installed one. `tools/expect_refusal.py` passes only when that run exits 1 and its
-report names the empty listing, and this command passed:
+report names the empty listing, as that day's run did:
 
 ```sh
 python3 tools/expect_refusal.py --report build/catalog-install-0.5.0-planted.json \
   --expect "Before the install the server lists []" \
-  -- python3 tests/integration/catalog_install.py --version 0.5.0.0 --server 12.2 \
+  -- python3 tests/integration/catalog_install.py --version 0.5.0.0 \
+  --image jellyfin/jellyfin:12.2@sha256:357724bf0ae27a672c7cbaa899db2d9abeb13dbd8657ccce750258a4c059d037 \
   --plant none-installed --report build/catalog-install-0.5.0-planted.json
 ```
 
