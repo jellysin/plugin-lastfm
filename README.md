@@ -17,7 +17,10 @@ Each user signs in at `/JellySin/Lastfm/` on the server because this version has
 If you already use another Last.fm plugin, [follow the migration guide](docs/migration.md) first.
 
 <div align="center">
-  <img src="docs/assets/plugin-lastfm-readme-banner.svg" alt="JellySin Last.fm — Last.fm music integration for Jellyfin 12" height="120" />
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/readme-phone.png">
+  <img src="docs/assets/readme.png" width="100%" alt="plugin-lastfm — your listening, kept and counted. A gramophone records each play as a tally in a book.">
+</picture>
 </div>
 
 ## Get started
