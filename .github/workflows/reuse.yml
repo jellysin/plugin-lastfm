@@ -1,7 +1,7 @@
 ---
 # REUSE licensing gate, written by praetorctl adopt because the repository
-# carries REUSE.toml or LICENSES/. It runs reuse lint at the release line the
-# reuse-lint pre-commit job of lefthook.yml requires.
+# carries REUSE.toml or LICENSES/. It runs reuse lint from the image the
+# REUSE project publishes, named by digest; the engine moves the digest.
 name: REUSE
 
 'on':
@@ -45,8 +45,26 @@ jobs:
           persist-credentials: false
       - name: reuse lint
         if: github.event.pull_request.draft != true
+        shell: bash
+        env:
+          # reuse 6.3.0
+          # yamllint disable-line rule:line-length
+          REUSE_IMAGE: docker.io/fsfe/reuse@sha256:2748d04c2adeb747c9a44831bc99a9cbfd7bf7ff6fc371a4b63204944e3e47b6
         run: |
-          python3 -m venv "$RUNNER_TEMP/praetor-reuse"
-          "$RUNNER_TEMP/praetor-reuse/bin/python" -m pip install \
-            --require-hashes -r .config/reuse/requirements.txt
-          "$RUNNER_TEMP/praetor-reuse/bin/reuse" lint
+          for attempt in 1 2 3; do
+            docker pull --quiet "$REUSE_IMAGE" && break
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error title=REUSE image not pulled::docker pull failed" \
+                "3 times for $REUSE_IMAGE, so the licence check did not run."
+              exit 1
+            fi
+            sleep "$((attempt * 10))"
+          done
+          sandbox=(--rm --pull never --network none --cap-drop all
+            --security-opt no-new-privileges --user "$(id -u):$(id -g)"
+            --volume "$GITHUB_WORKSPACE:/data:ro")
+          # Where git refuses the checkout, reuse reads ignored files too and
+          # says nothing, so git is asked first.
+          docker run "${sandbox[@]}" --entrypoint git "$REUSE_IMAGE" \
+            rev-parse --is-inside-work-tree
+          docker run "${sandbox[@]}" "$REUSE_IMAGE" lint
