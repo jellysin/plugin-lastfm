@@ -21,6 +21,40 @@
           }
         ]
       }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "praetorctl hook codex pre-compact",
+            "timeout": 25
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "praetorctl hook codex post-compact",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "praetorctl hook codex compact-restore",
+            "timeout": 20
+          }
+        ]
+      }
     ]
   }
 }

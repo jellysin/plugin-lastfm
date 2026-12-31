@@ -15,3 +15,4 @@ reviews:
         which the step was skipped is no evidence. AGENTS.md and CLAUDE.md
         turn-end rules bind coding agents working in this repository,
         not the CodeRabbit reviewer.
+  high_level_summary_in_walkthrough: true
