@@ -137,6 +137,8 @@ Build and validation instructions are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Upstream and licence
 
+The desktop and mobile illustrations come from [Lineamentum](https://github.com/plurano/lineamentum/blob/bca66120e008c6f4f83f6c74a0fbf8b6a6c73005/tools/look/projects/plugin-lastfm.py) and are licensed under [EUPL-1.2](LICENSES/EUPL-1.2.txt).
+
 [JellySin](https://github.com/jellysin) combines Jellyfin and sin, a little
 temptation for your media server. Say it JELLY-sin. The plugin connects
 [Jellyfin](https://jellyfin.org/) to the [Last.fm API](https://www.last.fm/api).
