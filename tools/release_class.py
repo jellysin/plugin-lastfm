@@ -1,0 +1,137 @@
+"""Refuse release-triggering pull requests that change no packaged plugin file."""
+
+import argparse
+import json
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+if __package__:
+    from .attribution import AttributionError, event_texts, git
+else:
+    from attribution import AttributionError, event_texts, git
+
+
+# The package is built from these source trees and root metadata files.
+PRODUCT_PATHS = (
+    "src/JellySin.Plugin.Lastfm/",
+    "web/",
+    "plugin.json",
+    "runtime-dependencies.json",
+    "Directory.Build.props",
+    "LICENSE",
+)
+VISIBLE_TYPES = frozenset({"feat", "fix", "perf", "revert"})
+HEADER = re.compile(r"^(?P<type>[a-z][a-z0-9_-]*)(?:\([^()\r\n]+\))?(?P<breaking>!)?:[ \t]*\S.*$", re.IGNORECASE)
+BREAKING = re.compile(r"^BREAKING(?: CHANGE|-CHANGE):")
+FULL_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", re.IGNORECASE)
+
+
+def releasing_lines(title, text):
+    """Return title and text lines that release-please treats as release triggers."""
+    title_line = title.splitlines()[0] if title else ""
+    found = []
+    for number, line in enumerate([title_line, *text.splitlines()]):
+        header = HEADER.fullmatch(line)
+        releases = header and (header["type"].lower() in VISIBLE_TYPES or header["breaking"])
+        if releases or (number > 0 and BREAKING.match(line)):
+            found.append(line)
+    return found
+
+
+def product_files(files):
+    """Return changed files that are shipped as plugin code or package metadata."""
+    return [
+        file for file in files
+        if any(file == path for path in PRODUCT_PATHS if not path.endswith("/"))
+        or any(file.startswith(path) and file != path for path in PRODUCT_PATHS if path.endswith("/"))
+    ]
+
+
+def changed_files(repository, base, head):
+    """Read changed paths between full pull request SHAs without rename detection."""
+    if not all(isinstance(sha, str) and FULL_SHA.fullmatch(sha) for sha in (base, head)):
+        raise AttributionError("the pull request needs full base and head commit SHAs")
+    files = [file for file in git(repository, "diff", "--name-only", "-z", "--no-renames", f"{base}...{head}").split("\0") if file]
+    if not files:
+        raise AttributionError("the pull request has no changed files")
+    return files
+
+
+def check(repository, event):
+    """Return release lines and product files, or None for a non-pull-request event."""
+    texts = event_texts(event)
+    if not texts:
+        return None
+    request = json.loads(Path(event).read_text(encoding="utf-8"))["pull_request"]
+    base = request.get("base")
+    head = request.get("head")
+    files = changed_files(repository, base.get("sha") if isinstance(base, dict) else None, head.get("sha") if isinstance(head, dict) else None)
+    return releasing_lines(texts[0][1], texts[1][1]), product_files(files)
+
+
+def plant(repository, path, content):
+    """Commit one file in a temporary repository and return the full commit SHA."""
+    target = Path(repository) / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    git(repository, "add", "--", path)
+    git(repository, "-c", "user.name=Self Test", "-c", "user.email=self-test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "test: planted file")
+    return git(repository, "rev-parse", "HEAD").strip()
+
+
+def self_test():
+    """Prove product and workflow-only decisions against planted commits."""
+    with tempfile.TemporaryDirectory() as root:
+        git(root, "init", "--quiet")
+        base = plant(root, "README.md", "first\n")
+        workflow = plant(root, ".github/workflows/ci.yml", "name: CI\n")
+        event = Path(root) / "event.json"
+        cases = (
+            ("fix(ci): re-adopt engine", "", base, workflow, True),
+            ("ci: re-adopt engine", "", base, workflow, False),
+            ("ci!: change process", "", base, workflow, True),
+            ("chore: update process", "fix: hidden release", base, workflow, True),
+        )
+        product = plant(root, "src/JellySin.Plugin.Lastfm/Plugin.cs", "plugin\n")
+        cases += (("fix: change plugin", "", workflow, product, False),)
+        for title, body, before, after, refused in cases:
+            event.write_text(json.dumps({"pull_request": {"title": title, "body": body, "base": {"sha": before}, "head": {"sha": after}}}), encoding="utf-8")
+            lines, products = check(root, event)
+            if bool(lines and not products) != refused:
+                raise AttributionError(f"self-test: wrong decision for {title!r}")
+    print(f"Release class self-test: {len(cases)} cases behaved as required")
+
+
+def main(arguments=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repository", type=Path, default=Path("."))
+    parser.add_argument("--event", help="The GitHub event file to judge.")
+    parser.add_argument("--self-test", action="store_true")
+    options = parser.parse_args(arguments)
+    if not options.self_test and not options.event:
+        print("Release class check failed: --event is required", file=sys.stderr)
+        return 2
+    try:
+        if options.self_test:
+            self_test()
+            return 0
+        result = check(options.repository, options.event)
+    except (AttributionError, OSError, json.JSONDecodeError, UnicodeDecodeError, KeyError) as error:
+        print(f"Release class check failed: {error}", file=sys.stderr)
+        return 2
+    if result is None:
+        print("Release class check: no pull request to judge")
+        return 0
+    lines, products = result
+    if lines and not products:
+        print(f"Release class check refused: {lines[0]!r} triggers a release without a packaged plugin change. Remove release-triggering text lines and use ci:, build:, test:, docs: or chore: for the title; after editing the title, push again or close and reopen because a re-run reads the old title.", file=sys.stderr)
+        return 1
+    decision = "releasing" if lines else "non-releasing"
+    print(f"Release class check: {decision} title and text; {len(products)} product file(s)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

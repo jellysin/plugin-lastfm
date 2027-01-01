@@ -54,6 +54,11 @@ jobs:
         run: |
           python tools/attribution.py --self-test
           python tools/attribution.py --event "$GITHUB_EVENT_PATH"
+      # Refuse release-triggering pull requests with no packaged plugin change.
+      - name: Refuse release triggers without plugin changes
+        run: |
+          python tools/release_class.py --self-test
+          python tools/release_class.py --event "$GITHUB_EVENT_PATH"
       - name: Build and check account interface
         run: |
           npm ci --ignore-scripts
