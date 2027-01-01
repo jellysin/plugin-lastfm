@@ -7,7 +7,7 @@ from pathlib import Path
 
 import console
 from tools.attribution import AttributionError
-from tools.release_class import PRODUCT_PATHS, changed_files, check, git, main, plant, product_files, releasing_lines
+from tools.release_class import PRODUCT_PATHS, changed_files, check, git, main, plant, product_files, release_as_footer, releasing_lines
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -16,6 +16,12 @@ class LineTests(unittest.TestCase):
     def test_visible_types_release_without_regard_to_scope_or_case(self):
         """feat, fix, perf and revert release with any scope, case or spacing."""
         for title in ("feat: add view", "FIX(ci): update check", "perf(web): speed up", "Revert: restore plugin", "fix:no space"):
+            with self.subTest(title=title):
+                self.assertEqual([title], releasing_lines(title, ""))
+
+    def test_feature_type_releases_with_or_without_scope(self):
+        """Release-please 17.6.0 treats feature as a releasing type."""
+        for title in ("feature: add view", "feature(ci): add check"):
             with self.subTest(title=title):
                 self.assertEqual([title], releasing_lines(title, ""))
 
@@ -35,6 +41,11 @@ class LineTests(unittest.TestCase):
         text = "before fix: prose\n fix: indented\n```\nfix: fenced line\n```\nBREAKING CHANGE: fenced or not"
         self.assertEqual(["fix: fenced line", "BREAKING CHANGE: fenced or not"], releasing_lines("BREAKING CHANGE: title prose", text))
         self.assertEqual([], releasing_lines("prefix fix: not a header", "BREAKING CHANGE without colon"))
+
+    def test_hyphenated_breaking_marker_counts_inside_prose(self):
+        """Only the hyphenated breaking marker also releases within a text line."""
+        self.assertEqual(["This is BREAKING-CHANGE: gone"], releasing_lines("ci: update", "This is BREAKING-CHANGE: gone"))
+        self.assertEqual([], releasing_lines("ci: update", "This is BREAKING CHANGE: gone\nThis is BREAKING-CHANGE gone"))
 
 
 class ProductTests(unittest.TestCase):
@@ -79,7 +90,20 @@ class DiffTests(GitFixture):
         """The changed files come from the two commits the event names."""
         self.head = plant(self.repository, ".github/workflows/ci.yml", "name: CI\n")
         self.assertEqual([".github/workflows/ci.yml"], changed_files(self.repository, self.base, self.head))
-        self.assertEqual(([], []), check(self.repository, self.event("ci: update", "")))
+        self.assertEqual(([], [], None), check(self.repository, self.event("ci: update", "")))
+
+    def test_commit_override_replaces_title_and_body_only_when_nonempty(self):
+        """The first non-empty override replaces the entire squash message."""
+        self.head = plant(self.repository, ".github/workflows/ci.yml", "name: CI\n")
+        cases = (
+            ("fix: releasing title", "fix: outer body\nBEGIN_COMMIT_OVERRIDE\nci: safe\nEND_COMMIT_OVERRIDE", []),
+            ("ci: safe title", "BEGIN_COMMIT_OVERRIDE\nfeature: inner release", ["feature: inner release"]),
+            ("fix: releasing title", "prefix BEGIN_COMMIT_OVERRIDE END_COMMIT_OVERRIDE suffix", ["fix: releasing title"]),
+        )
+        for title, body, expected in cases:
+            with self.subTest(title=title, body=body):
+                lines, products, release_as = check(self.repository, self.event(title, body))
+                self.assertEqual((expected, [], None), (lines, products, release_as))
 
     def test_invalid_sha_and_empty_diff_fail_closed(self):
         """A short or foreign commit name and an empty diff are errors."""
@@ -116,12 +140,51 @@ class CliTests(GitFixture):
     def test_safe_title_passes_and_body_trigger_is_refused(self):
         """A ci title passes, but a fix line in the description does not."""
         self.head = plant(self.repository, ".github/workflows/ci.yml", "name: CI\n")
-        event = self.event("ci: update workflow", "Release-As: 1.2.3")
+        event = self.event("ci: update workflow", "This is Release-As: 1.2.3")
         self.assertEqual((0, "Release class check: non-releasing title and text; 0 product file(s)\n", ""), console.run(main, ["--repository", str(self.repository), "--event", str(event)]))
         event = self.event("chore: update workflow", "fix: hidden release")
         code, output, errors = console.run(main, ["--repository", str(self.repository), "--event", str(event)])
         self.assertEqual((1, ""), (code, output))
         self.assertIn("fix: hidden release", errors)
+
+    def test_release_as_footer_warns_with_only_strict_version(self):
+        """A Release-As footer passes, but never without a safe warning."""
+        self.head = plant(self.repository, ".github/workflows/ci.yml", "name: CI\n")
+        warning = "::warning title=Release-As footer::A Release-As footer forces release 1.2.3\n"
+        summary = "Release class check: releasing title and text; 0 product file(s)\n"
+        for body in (
+            "Release-As: 1.2.3",
+            "notes\n\nrelease-as: 1.2.3",
+            "Release-As:1.2.3",
+            "Release-As #1.2.3",
+            "Release-As: 1.2.3 please",
+            "Release-As: 1.2.3\n\nCloses #5",
+            "Release-As: 9.9.9\nBEGIN_COMMIT_OVERRIDE\nci: safe\n\nRelease-As: 1.2.3\nEND_COMMIT_OVERRIDE",
+        ):
+            with self.subTest(body=body):
+                event = self.event("ci: update", body)
+                self.assertEqual((0, warning + summary, ""), console.run(main, ["--repository", str(self.repository), "--event", str(event)]))
+        for body in (
+            "This is Release-As: 1.2.3",
+            "- Release-As: 1.2.3",
+            " Release-As: 1.2.3",
+            "Release-As: soon",
+            "Release-As: 1.2.3::error title=Injected::bad",
+        ):
+            with self.subTest(body=body):
+                event = self.event("ci: update", body)
+                self.assertEqual((0, "Release class check: non-releasing title and text; 0 product file(s)\n", ""), console.run(main, ["--repository", str(self.repository), "--event", str(event)]))
+        event = self.event("fix: releasing title", "Release-As: 1.2.3")
+        code, output, errors = console.run(main, ["--repository", str(self.repository), "--event", str(event)])
+        self.assertEqual((1, ""), (code, output))
+        self.assertIn("CI check keeps the old title", errors)
+
+    def test_release_as_footer_reads_every_accepted_version_form(self):
+        """Release-please also takes a v prefix, a prerelease and build data."""
+        for version in ("v1.2.3", "1.2", "1.2.3-rc.1", "1.2.3+b1"):
+            with self.subTest(version=version):
+                self.assertEqual(version, release_as_footer(f"Release-As:  {version}"))
+        self.assertIsNone(release_as_footer("BREAKING CHANGE: gone"))
 
     def test_product_change_allows_releasing_title(self):
         """A fix that changes the plugin may release."""
@@ -165,7 +228,28 @@ class WiringTests(unittest.TestCase):
     def test_planted_self_test_is_available_without_leaking_output(self):
         """The self-test prints its result line only."""
         code, output, errors = console.run(main, ["--self-test"])
-        self.assertEqual((0, "Release class self-test: 5 cases behaved as required\n", ""), (code, output, errors))
+        self.assertEqual((0, "Release class self-test: 7 cases behaved as required\n", ""), (code, output, errors))
+
+    def test_edited_text_workflow_rechecks_both_tools_without_long_ci(self):
+        """Text edits get a separate short run and do not cancel the CI run."""
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/pr-text.yml").read_text(encoding="utf-8")
+        self.assertIn("name: Pull request text\n", workflow)
+        self.assertIn("types: [opened, synchronize, edited, reopened, ready_for_review]", workflow)
+        self.assertNotIn("edited", ci.split("  pull_request:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0])
+        self.assertIn("permissions:\n  contents: read\n", workflow)
+        self.assertIn("timeout-minutes: 5", workflow)
+        self.assertIn("group: pr-text-${{ github.event.pull_request.number }}", workflow)
+        self.assertIn("cancel-in-progress: true", workflow)
+        self.assertIn("runs-on: ubuntu-24.04", workflow)
+        for line in ("uses: actions/checkout@", "uses: actions/setup-python@"):
+            pin = next(part.strip() for part in ci.splitlines() if line in part)
+            self.assertIn(pin, workflow)
+        for line in ("fetch-depth: 0", "persist-credentials: false", "python-version-file: .python-version", 'python tools/attribution.py --event "$GITHUB_EVENT_PATH"', 'python tools/release_class.py --event "$GITHUB_EVENT_PATH"'):
+            self.assertIn(line, workflow)
+        self.assertIn('"context": "Pull request text"', (ROOT / ".github/rulesets/main.json").read_text(encoding="utf-8"))
+        self.assertNotIn("${{ github.event.pull_request.title", workflow)
+        self.assertNotIn("${{ github.event.pull_request.body", workflow)
 
 
 if __name__ == "__main__":

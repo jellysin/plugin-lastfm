@@ -22,10 +22,23 @@ PRODUCT_PATHS = (
     "Directory.Build.props",
     "LICENSE",
 )
-VISIBLE_TYPES = frozenset({"feat", "fix", "perf", "revert"})
+VISIBLE_TYPES = frozenset({"feat", "feature", "fix", "perf", "revert"})
 HEADER = re.compile(r"^(?P<type>[a-z][a-z0-9_-]*)(?:\([^()\r\n]+\))?(?P<breaking>!)?:[ \t]*\S.*$", re.IGNORECASE)
-BREAKING = re.compile(r"^BREAKING(?: CHANGE|-CHANGE):")
+BREAKING_SPACE = re.compile(r"^BREAKING CHANGE:")
+BREAKING_HYPHEN = re.compile(r"BREAKING-CHANGE:")
+RELEASE_AS = re.compile(r"Release-As(?::[ \t]*| #)(?P<version>v?[0-9]+(?:\.[0-9]+){1,2}(?:[-+][0-9A-Za-z.+-]+)?)(?![^ \t])", re.IGNORECASE)
 FULL_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", re.IGNORECASE)
+
+
+def judged_message(title, text):
+    """Use a non-empty first commit override as the entire judged message."""
+    if "BEGIN_COMMIT_OVERRIDE" not in text:
+        return title, text
+    override = text.split("BEGIN_COMMIT_OVERRIDE", 1)[1].split("END_COMMIT_OVERRIDE", 1)[0].strip()
+    if not override:
+        return title, text
+    first, _, rest = override.partition("\n")
+    return first, rest
 
 
 def releasing_lines(title, text):
@@ -35,9 +48,23 @@ def releasing_lines(title, text):
     for number, line in enumerate([title_line, *text.splitlines()]):
         header = HEADER.fullmatch(line)
         releases = header and (header["type"].lower() in VISIBLE_TYPES or header["breaking"])
-        if releases or (number > 0 and BREAKING.match(line)):
+        if releases or (number > 0 and (BREAKING_SPACE.match(line) or BREAKING_HYPHEN.search(line))):
             found.append(line)
     return found
+
+
+def release_as_footer(text):
+    """Return the version of the first line that starts with a Release-As footer.
+
+    Release-please decides whether such a line is a footer from the whole
+    message. Every one of them counts here: a warning too many is harmless, a
+    missed release is not.
+    """
+    for line in text.splitlines():
+        match = RELEASE_AS.match(line)
+        if match:
+            return match["version"]
+    return None
 
 
 def product_files(files):
@@ -60,7 +87,7 @@ def changed_files(repository, base, head):
 
 
 def check(repository, event):
-    """Return release lines and product files, or None for a non-pull-request event."""
+    """Return release lines, product files and footer version, or None for other events."""
     texts = event_texts(event)
     if not texts:
         return None
@@ -68,7 +95,8 @@ def check(repository, event):
     base = request.get("base")
     head = request.get("head")
     files = changed_files(repository, base.get("sha") if isinstance(base, dict) else None, head.get("sha") if isinstance(head, dict) else None)
-    return releasing_lines(texts[0][1], texts[1][1]), product_files(files)
+    title, text = judged_message(texts[0][1], texts[1][1])
+    return releasing_lines(title, text), product_files(files), release_as_footer(text)
 
 
 def plant(repository, path, content):
@@ -93,12 +121,14 @@ def self_test():
             ("ci: re-adopt engine", "", base, workflow, False),
             ("ci!: change process", "", base, workflow, True),
             ("chore: update process", "fix: hidden release", base, workflow, True),
+            ("feature: add view", "", base, workflow, True),
+            ("fix: change process", "BEGIN_COMMIT_OVERRIDE\nci: process only\nEND_COMMIT_OVERRIDE", base, workflow, False),
         )
         product = plant(root, "src/JellySin.Plugin.Lastfm/Plugin.cs", "plugin\n")
         cases += (("fix: change plugin", "", workflow, product, False),)
         for title, body, before, after, refused in cases:
             event.write_text(json.dumps({"pull_request": {"title": title, "body": body, "base": {"sha": before}, "head": {"sha": after}}}), encoding="utf-8")
-            lines, products = check(root, event)
+            lines, products, _ = check(root, event)
             if bool(lines and not products) != refused:
                 raise AttributionError(f"self-test: wrong decision for {title!r}")
     print(f"Release class self-test: {len(cases)} cases behaved as required")
@@ -125,11 +155,13 @@ def main(arguments=None):
     if result is None:
         print("Release class check: no pull request to judge")
         return 0
-    lines, products = result
+    lines, products, release_as = result
     if lines and not products:
-        print(f"Release class check refused: {lines[0]!r} triggers a release without a packaged plugin change. Remove release-triggering text lines and use ci:, build:, test:, docs: or chore: for the title; after editing the title, push again or close and reopen because a re-run reads the old title.", file=sys.stderr)
+        print(f"Release class check refused: {lines[0]!r} triggers a release without a packaged plugin change. Remove release-triggering text lines and use ci:, build:, test:, docs: or chore: for the title; after editing the title, push again or close and reopen because the CI check keeps the old title until then.", file=sys.stderr)
         return 1
-    decision = "releasing" if lines else "non-releasing"
+    if release_as:
+        print(f"::warning title=Release-As footer::A Release-As footer forces release {release_as}")
+    decision = "releasing" if lines or release_as else "non-releasing"
     print(f"Release class check: {decision} title and text; {len(products)} product file(s)")
     return 0
 

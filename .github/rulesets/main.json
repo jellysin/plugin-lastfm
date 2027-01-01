@@ -72,6 +72,9 @@
             "context": "analyze (actions)"
           },
           {
+            "context": "Pull request text"
+          },
+          {
             "context": "REUSE lint"
           }
         ],

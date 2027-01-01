@@ -179,7 +179,10 @@ still cuts a patch release. Use `ci:`, `build:`, `test:`, `docs:` or `chore:` wh
 no packaged plugin file changes. CI runs `tools/release_class.py` to refuse a
 release-triggering pull request without a changed path in its `PRODUCT_PATHS`
 list: `src/JellySin.Plugin.Lastfm/`, `web/`, `plugin.json`,
-`runtime-dependencies.json`, `Directory.Build.props` or `LICENSE`.
+`runtime-dependencies.json`, `Directory.Build.props` or `LICENSE`. The check
+also runs when the pull request title or text is edited. A non-empty
+`BEGIN_COMMIT_OVERRIDE` block replaces the title and text for this check. A
+`Release-As` footer passes with a warning that it forces a release.
 
 The first release was `0.1.0`, and the feature list in #96 targets `0.2.0`. With
 `bump-minor-pre-major`, features and breaking changes both raise the minor version
