@@ -179,7 +179,9 @@ still cuts a patch release. Use `ci:`, `build:`, `test:`, `docs:` or `chore:` wh
 no packaged plugin file changes. CI runs `tools/release_class.py` to refuse a
 release-triggering pull request without a changed path in its `PRODUCT_PATHS`
 list: `src/JellySin.Plugin.Lastfm/`, `web/`, `plugin.json`,
-`runtime-dependencies.json`, `Directory.Build.props` or `LICENSE`. The check
+`runtime-dependencies.json`, `Directory.Build.props`, `tsconfig.json`,
+`tools/bundle-catalogs.mjs` or `LICENSE`. Toolchain pins and lock files at the
+root are not on it, so updating a build tool alone cuts no release. The check
 also runs when the pull request title or text is edited. A non-empty
 `BEGIN_COMMIT_OVERRIDE` block replaces the title and text for this check. A
 `Release-As` footer passes with a warning that it forces a release.

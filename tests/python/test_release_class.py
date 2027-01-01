@@ -4,8 +4,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import console
+import tools.release_class as release_class
 from tools.attribution import AttributionError
 from tools.release_class import PRODUCT_PATHS, changed_files, check, git, main, plant, product_files, release_as_footer, releasing_lines
 
@@ -58,8 +60,20 @@ class ProductTests(unittest.TestCase):
 
     def test_exact_files_and_descendants_are_product(self):
         """Every packaged tree and metadata file is a product file."""
-        files = ["src/JellySin.Plugin.Lastfm/Plugin.cs", "web/account.ts", "plugin.json", "runtime-dependencies.json", "Directory.Build.props", "LICENSE"]
+        files = ["src/JellySin.Plugin.Lastfm/Plugin.cs", "web/account.ts", "plugin.json", "runtime-dependencies.json", "Directory.Build.props", "tsconfig.json", "tools/bundle-catalogs.mjs", "LICENSE"]
         self.assertEqual(files, product_files(files))
+
+    def test_every_web_build_script_that_writes_files_is_product(self):
+        """A new generator in the web build must join the list."""
+        build = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["scripts"]["build"]
+        scripts = [word for word in build.split() if word.startswith("tools/")]
+        writers = [script for script in scripts if "writeFile" in (ROOT / script).read_text(encoding="utf-8")]
+        self.assertEqual(["tools/bundle-catalogs.mjs"], writers)
+        self.assertEqual(writers, product_files(writers))
+
+    def test_toolchain_pins_are_not_product(self):
+        """Updating a build tool alone cuts no release."""
+        self.assertEqual([], product_files(["global.json", "package.json", "package-lock.json", ".node-version"]))
 
     def test_near_matches_and_support_paths_are_not_product(self):
         """Similar names, CI, tests, tools and docs are not product files."""
@@ -104,6 +118,29 @@ class DiffTests(GitFixture):
             with self.subTest(title=title, body=body):
                 lines, products, release_as = check(self.repository, self.event(title, body))
                 self.assertEqual((expected, [], None), (lines, products, release_as))
+
+    def test_release_as_on_the_first_override_line_is_reported(self):
+        """The footer also counts when it is the whole override block."""
+        self.head = plant(self.repository, ".github/workflows/ci.yml", "name: CI\n")
+        body = "BEGIN_COMMIT_OVERRIDE\nRelease-As: 1.0.0\nEND_COMMIT_OVERRIDE"
+        self.assertEqual(([], [], "1.0.0"), check(self.repository, self.event("ci: prepare", body)))
+
+    def test_override_marker_in_the_title_has_no_effect(self):
+        """Release-please reads the block from the description only."""
+        self.head = plant(self.repository, ".github/workflows/ci.yml", "name: CI\n")
+        self.assertEqual(([], [], None), check(self.repository, self.event("ci: BEGIN_COMMIT_OVERRIDE fix: cut", "")))
+
+    def test_product_commit_on_a_diverged_base_is_not_counted(self):
+        """Only the changes of the pull request count, not later ones on main."""
+        self.head = plant(self.repository, ".github/workflows/ci.yml", "name: CI\n")
+        git(self.repository, "checkout", "--quiet", "--detach", self.base)
+        moved = plant(self.repository, "web/account.ts", "later\n")
+        self.assertEqual([".github/workflows/ci.yml"], changed_files(self.repository, moved, self.head))
+
+    def test_unknown_commit_is_an_error(self):
+        """A well-formed SHA that the repository lacks never passes silently."""
+        with self.assertRaises(AttributionError):
+            changed_files(self.repository, "f" * 40, self.base)
 
     def test_invalid_sha_and_empty_diff_fail_closed(self):
         """A short or foreign commit name and an empty diff are errors."""
@@ -229,6 +266,14 @@ class WiringTests(unittest.TestCase):
         """The self-test prints its result line only."""
         code, output, errors = console.run(main, ["--self-test"])
         self.assertEqual((0, "Release class self-test: 7 cases behaved as required\n", ""), (code, output, errors))
+
+    def test_self_test_fails_when_a_rule_is_removed(self):
+        """Dropping either half of the decision is noticed by the self-test."""
+        for name, broken in (("releasing_lines", []), ("product_files", ["web/account.ts"]), ("product_files", [])):
+            with self.subTest(name=name, broken=broken), patch.object(release_class, name, return_value=broken):
+                code, _, errors = console.run(main, ["--self-test"])
+                self.assertEqual(2, code)
+                self.assertIn("wrong decision", errors)
 
     def test_edited_text_workflow_rechecks_both_tools_without_long_ci(self):
         """Text edits get a separate short run and do not cancel the CI run."""

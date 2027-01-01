@@ -13,13 +13,18 @@ else:
     from attribution import AttributionError, event_texts, git
 
 
-# The package is built from these source trees and root metadata files.
+# The package is built from these source trees, root metadata files and the two
+# files that turn web/ into the shipped scripts. Toolchain pins and lock files
+# at the root (global.json, package.json, package-lock.json) are left out on
+# purpose: an update of a build tool alone is not a release.
 PRODUCT_PATHS = (
     "src/JellySin.Plugin.Lastfm/",
     "web/",
     "plugin.json",
     "runtime-dependencies.json",
     "Directory.Build.props",
+    "tsconfig.json",
+    "tools/bundle-catalogs.mjs",
     "LICENSE",
 )
 VISIBLE_TYPES = frozenset({"feat", "feature", "fix", "perf", "revert"})
@@ -31,7 +36,11 @@ FULL_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", re.IGNORECASE)
 
 
 def judged_message(title, text):
-    """Use a non-empty first commit override as the entire judged message."""
+    """Use a non-empty first commit override as the entire judged message.
+
+    Release-please looks for the block in the pull request description only, so
+    a marker in the title has no effect there or here.
+    """
     if "BEGIN_COMMIT_OVERRIDE" not in text:
         return title, text
     override = text.split("BEGIN_COMMIT_OVERRIDE", 1)[1].split("END_COMMIT_OVERRIDE", 1)[0].strip()
@@ -96,7 +105,7 @@ def check(repository, event):
     head = request.get("head")
     files = changed_files(repository, base.get("sha") if isinstance(base, dict) else None, head.get("sha") if isinstance(head, dict) else None)
     title, text = judged_message(texts[0][1], texts[1][1])
-    return releasing_lines(title, text), product_files(files), release_as_footer(text)
+    return releasing_lines(title, text), product_files(files), release_as_footer(f"{title}\n{text}")
 
 
 def plant(repository, path, content):
