@@ -105,6 +105,7 @@ def self_test():
 
 
 def main(arguments=None):
+    """Run the self-test or judge one event: 0 passes, 1 refuses, 2 is an error."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", type=Path, default=Path("."))
     parser.add_argument("--event", help="The GitHub event file to judge.")
