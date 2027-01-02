@@ -12,6 +12,7 @@ const empty = () => ({ status: 204 });
 const forward = address => ({ status: 200, contentType: 'text/html', body: `<!doctype html><meta http-equiv="refresh" content="0;url=${address.replaceAll('&', '&amp;').replaceAll('"', '%22')}">` });
 const webRoot = new URL('../../src/JellySin.Plugin.Lastfm/Web/', import.meta.url);
 
+/** Serves the page and a fake Jellyfin API. `hold` delays the named API paths until its `until` promise resolves; `initial` sets state the first load must see. */
 export async function installServer(page, { prefix = '', administrator = false, latencyMs = 0, embedded = true, parentToken = token, parentServerId = 'fixture-server', connected = true, hold = null, initial = {} } = {}) {
   const state = { requests: [], lastfm: [], approvalPending: false, lastfmAnswer: 'token', prefix, administrator, connected, favourites: false, favouritesRunning: false, removed: false, recipes: [], imported: false, preview: false, disconnected: false,
     historyTracks: [track], delivery: { Pending: 3, Blocked: 1, LegacyPluginDetected: false, DroppedSnapshots: 0, FailedWrites: 0, Rejected: 0, PendingPersistence: 0 },
@@ -66,6 +67,7 @@ export async function installServer(page, { prefix = '', administrator = false, 
   return state;
 }
 
+/** Tells whether an API request waits for the test to release it. Bootstrap never waits, so the page can always start. */
 function isHeld(path, hold) {
   if (!hold?.paths?.length || !path.startsWith('/JellySin/Lastfm/') || path === '/JellySin/Lastfm/Bootstrap') return false;
   return hold.paths.includes(path.slice('/JellySin/Lastfm/'.length));
@@ -107,6 +109,7 @@ const applicationMissing = { status: 503, contentType: 'application/problem+json
 
 const connection = state => ({ Connected: state.connected, Username: state.connected ? 'Listener' : null, NeedsReconnect: Boolean(state.needsReconnect), ScrobblingEnabled: true, ApprovalPending: state.approvalPending });
 
+/** Picks the fixture answer for one API request; unknown endpoints get a 404. */
 function respond(path, method, body, url, state) {
   if (path === '/JellySin/Lastfm/Bootstrap') return json({ BasePath: state.prefix, ServerId: 'fixture-server', Version: '1.0.0' });
   if (path === '/Users/AuthenticateByName') return json({ AccessToken: token, ServerId: 'fixture-server', User: { Name: 'listener' } });
@@ -134,6 +137,7 @@ function respond(path, method, body, url, state) {
   return { status: 404, body: 'No fixture response' };
 }
 
+/** Answers the scrobble log settings and entries; `scrobbleLogFail` makes the settings fail with a 503. */
 function scrobbleLogResponse(endpoint, method, body, url, state) {
   if (endpoint === 'Me/ScrobbleLog/Settings') {
     if (state.scrobbleLogFail) return { status: 503, body: 'Could not load scrobble log settings' };
@@ -152,6 +156,7 @@ function scrobbleLogResponse(endpoint, method, body, url, state) {
   return { status: 404, body: 'No fixture response' };
 }
 
+/** Answers the library exclusions in the server's shape; `librariesFail` makes them fail with a 503. */
 function librariesResponse(method, body, state) {
   if (method !== 'GET' && method !== 'PUT') return { status: 404, body: 'No fixture response' };
   if (state.librariesFail) return { status: 503, body: 'Could not load libraries' };
