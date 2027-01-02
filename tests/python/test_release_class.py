@@ -220,6 +220,16 @@ class DiffTests(GitFixture):
                 empty = f"BEGIN_COMMIT_OVERRIDE\n{blank}\nEND_COMMIT_OVERRIDE"
                 self.assertEqual(("fix: title", empty), judged_message("fix: title", empty))
 
+    def test_blank_forms_only_python_knows_are_kept(self):
+        """JavaScript trims neither form, so the word next to one is no release type there."""
+        for blank in ("\u0085", "\u001c", "\u001f"):
+            with self.subTest(blank=blank):
+                self.assertEqual([], releasing_lines(f"{blank}fix: note", f"fix{blank}: note"))
+                self.assertIsNone(release_as_footer(f"{blank}Release-As: 1.2.3"))
+                override = f"BEGIN_COMMIT_OVERRIDE\n{blank}\nfix #12\nEND_COMMIT_OVERRIDE"
+                self.assertEqual([], releasing_lines(*judged_message("ci: safe", override)))
+        self.assertEqual([], releasing_lines("fix\u3000: note", ""))
+
     def test_release_as_on_the_first_override_line_is_reported(self):
         """The footer also counts when it is the whole override block."""
         self.head = plant(self.repository, ".github/workflows/ci.yml", "name: CI\n")
@@ -299,6 +309,14 @@ class CliTests(GitFixture):
             "Release-As:\u00a01.2.3",
             "Release-As #\ufeff1.2.3",
             "Release-As: 1.2.3 please",
+            "Release-As: 1.2.3please",
+            "Release-As: soon 1.2.3",
+            "Release-As:\u30001.2.3",
+            "Release-As: ::error title=Injected::1.2.3",
+            "Release-As: 1.2.3\ufeff",
+            "Release-As: 1.2.3\u00a0please",
+            "BEGIN_NESTED_COMMIT\nci: x\n\nRelease-As: 1.2.3\u3000END_NESTED_COMMIT",
+            "Release-As: 1.2.3::error title=Injected::bad",
             "Release-As: 1.2.3\n\nCloses #5",
             " Release-As: 1.2.3",
             "Release-As: 9.9.9\nBEGIN_COMMIT_OVERRIDE\nci: safe\n\nRelease-As: 1.2.3\nEND_COMMIT_OVERRIDE",
@@ -310,7 +328,7 @@ class CliTests(GitFixture):
             "This is Release-As: 1.2.3",
             "- Release-As: 1.2.3",
             "Release-As: soon",
-            "Release-As: 1.2.3::error title=Injected::bad",
+            "Release-As: ::error title=Injected::bad",
         ):
             with self.subTest(body=body):
                 event = self.event("ci: update", body)

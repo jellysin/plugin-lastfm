@@ -30,13 +30,13 @@ PRODUCT_PATHS = (
 VISIBLE_TYPES = frozenset({"feat", "feature", "fix", "perf", "revert"})
 # What JavaScript's trim() removes; Python's strip() keeps U+FEFF.
 JS_SPACE = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
-LEADING_SPACE = re.compile(r"^[\s\ufeff]+")
-HEADER = re.compile(r"^[\s\ufeff]*(?P<type>[^\ufeff\t\v\f \u00a0()!:\r\n]+)(?:\([^()\r\n]+\))?(?P<breaking>!|BREAKING CHANGE|BREAKING-CHANGE)?(?P<separator>:| #).*", re.DOTALL)
+LEADING_SPACE = re.compile(f"^[{JS_SPACE}]+")
+HEADER = re.compile(rf"^[{JS_SPACE}]*" r"(?P<type>[^\ufeff\t\v\f \u00a0()!:\r\n]+)(?:\([^()\r\n]+\))?(?P<breaking>!|BREAKING CHANGE|BREAKING-CHANGE)?(?P<separator>:| #).*", re.DOTALL)
 BREAKING_SPACE = re.compile(r"^BREAKING(?: CHANGE|-CHANGE)(?::| #)")
 BREAKING_HYPHEN = re.compile(r"BREAKING-CHANGE:")
 LINE_BREAK = re.compile(r"[\r\n]")
 HASH_FOOTER = re.compile(r" #[\ufeff\t\v\f \u00a0]*")
-RELEASE_AS = re.compile(r"Release-As(?::| #)[\ufeff\t\v\f \u00a0]*(?P<version>v?[0-9]+(?:\.[0-9]+){1,2}(?:[-+][0-9A-Za-z.+-]+)?)(?![^ \t])", re.IGNORECASE)
+RELEASE_AS = re.compile(r"Release-As(?::| #).*?(?<![0-9])(?P<version>v?[0-9]+(?:\.[0-9]+){1,2}(?:[-+][0-9A-Za-z.+-]+)?)", re.IGNORECASE)
 FULL_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", re.IGNORECASE)
 
 
@@ -62,7 +62,7 @@ def releasing_line(line, first):
         header = HEADER.fullmatch(HASH_FOOTER.sub("", line, count=1))
         if header and header["separator"] != ":":
             header = None
-    if header and (header["type"].strip().lower() in VISIBLE_TYPES or header["breaking"]):
+    if header and (header["type"].lower() in VISIBLE_TYPES or header["breaking"]):
         return True
     return not first and bool(BREAKING_SPACE.match(LEADING_SPACE.sub("", line)) or BREAKING_HYPHEN.search(line))
 
@@ -93,7 +93,8 @@ def release_as_footer(text):
 
     Release-please decides whether such a line is a footer from the whole
     message. Every one of them counts here: a warning too many is harmless, a
-    missed release is not.
+    missed release is not. Text around the version is ignored, as it is
+    there.
     """
     for line in re.split(r"BEGIN_NESTED_COMMIT|END_NESTED_COMMIT|[\r\n]", text):
         match = RELEASE_AS.match(LEADING_SPACE.sub("", line))
