@@ -48,7 +48,7 @@ jobs:
           name: ${{ needs.build.outputs.artifact }}
       - uses: ./.github/actions/verify-signed
       - name: Verify bytes, resume missing draft uploads and publish
-        uses: jellysin/release-helper/actions/publish@fdc3bacd4a87749466c1af6d25a08fdefb4c500f # v1.7.2
+        uses: jellysin/release-helper/actions/publish@296f4f8fd5d0cc80dd0e57ef089d6e7797d2a48c # v1.7.3
         with:
           directory: dist
           tag: ${{ github.ref_name }}
