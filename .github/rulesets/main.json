@@ -60,6 +60,9 @@
             "context": "scanners"
           },
           {
+            "context": "Secret scan / Secret scan"
+          },
+          {
             "context": "analyze (csharp)"
           },
           {
