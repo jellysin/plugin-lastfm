@@ -9,7 +9,7 @@ from unittest.mock import patch
 import console
 import tools.release_class as release_class
 from tools.attribution import AttributionError
-from tools.release_class import PRODUCT_PATHS, changed_files, check, git, main, plant, product_files, release_as_footer, releasing_lines
+from tools.release_class import PRODUCT_PATHS, changed_files, check, git, judged_message, main, plant, product_files, release_as_footer, releasing_lines
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -209,6 +209,17 @@ class DiffTests(GitFixture):
             with self.subTest(body=body):
                 self.assertEqual((expected, [], None), check(self.repository, self.event("fix: a", body)))
 
+    def test_blank_forms_around_a_block_are_trimmed_like_javascript(self):
+        """A hash header counts only on the first line, so a leftover blank line would hide it."""
+        for blank in ("\ufeff", "\u00a0", "\u2028", "\u3000"):
+            with self.subTest(blank=blank):
+                override = f"BEGIN_COMMIT_OVERRIDE\n{blank}\nfix #12\n{blank}END_COMMIT_OVERRIDE"
+                self.assertEqual(["fix #12"], releasing_lines(*judged_message("ci: safe", override)))
+                nested = f"BEGIN_NESTED_COMMIT\n{blank}\nfix #12\n{blank}END_NESTED_COMMIT"
+                self.assertEqual(["fix #12"], releasing_lines("ci: safe", nested))
+                empty = f"BEGIN_COMMIT_OVERRIDE\n{blank}\nEND_COMMIT_OVERRIDE"
+                self.assertEqual(("fix: title", empty), judged_message("fix: title", empty))
+
     def test_release_as_on_the_first_override_line_is_reported(self):
         """The footer also counts when it is the whole override block."""
         self.head = plant(self.repository, ".github/workflows/ci.yml", "name: CI\n")
@@ -284,6 +295,9 @@ class CliTests(GitFixture):
             "notes\n\nrelease-as: 1.2.3",
             "Release-As:1.2.3",
             "Release-As #1.2.3",
+            "Release-As # 1.2.3",
+            "Release-As:\u00a01.2.3",
+            "Release-As #\ufeff1.2.3",
             "Release-As: 1.2.3 please",
             "Release-As: 1.2.3\n\nCloses #5",
             " Release-As: 1.2.3",
