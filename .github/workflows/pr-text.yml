@@ -4,6 +4,7 @@ on:
     types: [opened, synchronize, edited, reopened, ready_for_review]
 permissions:
   contents: read
+  pull-requests: read
 concurrency:
   group: pr-text-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -20,7 +21,13 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
+      - name: Read current pull request text
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '{pull_request: .}' > "$RUNNER_TEMP/pull-request.json"
       - name: Refuse credit lines for a model or coding tool
-        run: python tools/attribution.py --event "$GITHUB_EVENT_PATH"
+        run: python tools/attribution.py --event "$RUNNER_TEMP/pull-request.json"
       - name: Refuse release triggers without plugin changes
-        run: python tools/release_class.py --event "$GITHUB_EVENT_PATH"
+        run: python tools/release_class.py --event "$RUNNER_TEMP/pull-request.json"

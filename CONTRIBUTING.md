@@ -184,7 +184,10 @@ list: `src/JellySin.Plugin.Lastfm/`, `web/`, `plugin.json`,
 root are not on it, so updating a build tool alone cuts no release. The check
 also runs when the pull request title or text is edited. A non-empty
 `BEGIN_COMMIT_OVERRIDE` block replaces the title and text for this check. A
-`Release-As` footer passes with a warning that it forces a release.
+`Release-As` footer passes with a warning only when the title and description
+hold no releasing line. With one, the check refuses the pull request because it
+would add a changelog entry for something that did not ship. Use `chore:` for
+the title then. Nested commit blocks are judged too.
 
 The first release was `0.1.0`, and the feature list in #96 targets `0.2.0`. With
 `bump-minor-pre-major`, features and breaking changes both raise the minor version

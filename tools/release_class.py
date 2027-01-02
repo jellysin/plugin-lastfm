@@ -43,7 +43,7 @@ def judged_message(title, text):
     """
     if "BEGIN_COMMIT_OVERRIDE" not in text:
         return title, text
-    override = text.split("BEGIN_COMMIT_OVERRIDE", 1)[1].split("END_COMMIT_OVERRIDE", 1)[0].strip()
+    override = text.split("BEGIN_COMMIT_OVERRIDE")[1].split("END_COMMIT_OVERRIDE", 1)[0].strip()
     if not override:
         return title, text
     first, _, rest = override.partition("\n")
@@ -52,13 +52,20 @@ def judged_message(title, text):
 
 def releasing_lines(title, text):
     """Return title and text lines that release-please treats as release triggers."""
-    title_line = title.splitlines()[0] if title else ""
+    parts = f"{title}\n\n{text}".split("BEGIN_NESTED_COMMIT")
+    main = parts[0]
+    nested_messages = []
+    for part in parts[1:]:
+        nested, *rest = part.split("END_NESTED_COMMIT")
+        nested_messages.append(nested.strip())
+        main += "END_NESTED_COMMIT".join(rest)
     found = []
-    for number, line in enumerate([title_line, *text.splitlines()]):
-        header = HEADER.fullmatch(line)
-        releases = header and (header["type"].lower() in VISIBLE_TYPES or header["breaking"])
-        if releases or (number > 0 and (BREAKING_SPACE.match(line) or BREAKING_HYPHEN.search(line))):
-            found.append(line)
+    for message in (main, *nested_messages):
+        for number, line in enumerate(message.splitlines()):
+            header = HEADER.fullmatch(line)
+            releases = header and (header["type"].lower() in VISIBLE_TYPES or header["breaking"])
+            if releases or (number > 0 and (BREAKING_SPACE.match(line) or BREAKING_HYPHEN.search(line))):
+                found.append(line)
     return found
 
 

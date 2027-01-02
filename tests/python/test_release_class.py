@@ -49,6 +49,21 @@ class LineTests(unittest.TestCase):
         self.assertEqual(["This is BREAKING-CHANGE: gone"], releasing_lines("ci: update", "This is BREAKING-CHANGE: gone"))
         self.assertEqual([], releasing_lines("ci: update", "This is BREAKING CHANGE: gone\nThis is BREAKING-CHANGE gone"))
 
+    def test_nested_commits_use_release_please_split_order(self):
+        """Nested headers and bodies release once, after the joined main message."""
+        cases = (
+            ("BEGIN_NESTED_COMMIT\n    fix: b\nEND_NESTED_COMMIT", ["fix: b"]),
+            ("BEGIN_NESTED_COMMIT fix: b END_NESTED_COMMIT", ["fix: b"]),
+            ("BEGIN_NESTED_COMMIT\nci: b\n\nfix: c\nEND_NESTED_COMMIT", ["fix: c"]),
+            ("BEGIN_NESTED_COMMIT fix: b", ["fix: b"]),
+            ("BEGIN_NESTED_COMMIT\nci: b\nEND_NESTED_COMMIT", []),
+            ("x\n\nBEGIN_NESTED_COMMITci: b\nEND_NESTED_COMMITfix: c", ["fix: c"]),
+            ("fix: main\nBEGIN_NESTED_COMMIT fix: nested END_NESTED_COMMIT", ["fix: main", "fix: nested"]),
+        )
+        for body, expected in cases:
+            with self.subTest(body=body):
+                self.assertEqual(expected, releasing_lines("ci: a", body))
+
 
 class ProductTests(unittest.TestCase):
     def test_each_package_path_exists(self):
@@ -118,6 +133,18 @@ class DiffTests(GitFixture):
             with self.subTest(title=title, body=body):
                 lines, products, release_as = check(self.repository, self.event(title, body))
                 self.assertEqual((expected, [], None), (lines, products, release_as))
+
+    def test_second_override_start_ends_first_override(self):
+        """Only text before a second start marker belongs to the first override."""
+        self.head = plant(self.repository, ".github/workflows/ci.yml", "name: CI\n")
+        cases = (
+            ("BEGIN_COMMIT_OVERRIDE\nci: x\nBEGIN_COMMIT_OVERRIDE\nfix: y\nEND_COMMIT_OVERRIDE", []),
+            ("BEGIN_COMMIT_OVERRIDE\nci: x", []),
+            ("BEGIN_COMMIT_OVERRIDE\nci: x\nBEGIN_NESTED_COMMIT fix: b END_NESTED_COMMIT", ["fix: b"]),
+        )
+        for body, expected in cases:
+            with self.subTest(body=body):
+                self.assertEqual((expected, [], None), check(self.repository, self.event("fix: a", body)))
 
     def test_release_as_on_the_first_override_line_is_reported(self):
         """The footer also counts when it is the whole override block."""
@@ -282,7 +309,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("name: Pull request text\n", workflow)
         self.assertIn("types: [opened, synchronize, edited, reopened, ready_for_review]", workflow)
         self.assertNotIn("edited", ci.split("  pull_request:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0])
-        self.assertIn("permissions:\n  contents: read\n", workflow)
+        self.assertIn("permissions:\n  contents: read\n  pull-requests: read\n", workflow)
         self.assertIn("timeout-minutes: 5", workflow)
         self.assertIn("group: pr-text-${{ github.event.pull_request.number }}", workflow)
         self.assertIn("cancel-in-progress: true", workflow)
@@ -290,11 +317,22 @@ class WiringTests(unittest.TestCase):
         for line in ("uses: actions/checkout@", "uses: actions/setup-python@"):
             pin = next(part.strip() for part in ci.splitlines() if line in part)
             self.assertIn(pin, workflow)
-        for line in ("fetch-depth: 0", "persist-credentials: false", "python-version-file: .python-version", 'python tools/attribution.py --event "$GITHUB_EVENT_PATH"', 'python tools/release_class.py --event "$GITHUB_EVENT_PATH"'):
+        for line in ("fetch-depth: 0", "persist-credentials: false", "python-version-file: .python-version", 'python tools/attribution.py --event "$RUNNER_TEMP/pull-request.json"', 'python tools/release_class.py --event "$RUNNER_TEMP/pull-request.json"'):
             self.assertIn(line, workflow)
         self.assertIn('"context": "Pull request text"', (ROOT / ".github/rulesets/main.json").read_text(encoding="utf-8"))
         self.assertNotIn("${{ github.event.pull_request.title", workflow)
         self.assertNotIn("${{ github.event.pull_request.body", workflow)
+
+    def test_text_workflow_reads_live_request_before_both_checks(self):
+        """A late edit run judges API text instead of a stale event payload."""
+        workflow = (ROOT / ".github/workflows/pr-text.yml").read_text(encoding="utf-8")
+        read_step = workflow.split("      - name: Read current pull request text\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("GH_TOKEN: ${{ github.token }}", read_step)
+        self.assertIn("NUMBER: ${{ github.event.pull_request.number }}", read_step)
+        self.assertIn('gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq \'{pull_request: .}\' > "$RUNNER_TEMP/pull-request.json"', read_step)
+        self.assertLess(workflow.index("      - name: Read current pull request text"), workflow.index("      - name: Refuse credit lines"))
+        self.assertLess(workflow.index("      - name: Read current pull request text"), workflow.index("      - name: Refuse release triggers"))
+        self.assertNotIn("$GITHUB_EVENT_PATH", workflow)
 
 
 if __name__ == "__main__":
