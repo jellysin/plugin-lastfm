@@ -38,11 +38,31 @@ class LineTests(unittest.TestCase):
         self.assertEqual([], releasing_lines("ci: update workflow", "Release-As: 1.2.3\nThis fixes a bug."))
         self.assertEqual([], releasing_lines("docs: guide", "build(ci): ordinary build change"))
 
-    def test_only_headers_and_breaking_markers_at_line_start_count(self):
-        """Prose and indented text never count; a fenced line does, the stricter reading."""
+    def test_headers_and_breaking_markers_after_leading_space_count(self):
+        """Indented headers and breaking markers count, but prose does not."""
         text = "before fix: prose\n fix: indented\n```\nfix: fenced line\n```\nBREAKING CHANGE: fenced or not"
-        self.assertEqual(["fix: fenced line", "BREAKING CHANGE: fenced or not"], releasing_lines("BREAKING CHANGE: title prose", text))
+        self.assertEqual(["fix: indented", "fix: fenced line", "BREAKING CHANGE: fenced or not"], releasing_lines("BREAKING CHANGE: title prose", text))
         self.assertEqual([], releasing_lines("prefix fix: not a header", "BREAKING CHANGE without colon"))
+
+    def test_indented_footer_triggers_and_nontriggers(self):
+        """Indented release triggers count while list items, quotes and prose do not."""
+        cases = (
+            ("Refs: x\n    fix: b", ["fix: b"], None),
+            ("Refs: x\n\n    fix: b", ["fix: b"], None),
+            ("Refs: x\n    plain\n    fix: b", ["fix: b"], None),
+            ("Refs: x\n  feat!: b", ["feat!: b"], None),
+            ("Refs: x\n  - fix: b", [], None),
+            ("Refs: x\n\n> fix: b", [], None),
+            ("Refs: fix: b", [], None),
+            ("text\n\n    fix: b", ["fix: b"], None),
+            ("Refs: x\n\ufefffix: b", ["fix: b"], None),
+            ("Refs: x\n    BREAKING CHANGE: gone", ["BREAKING CHANGE: gone"], None),
+            ("Refs: x\n    Release-As: 1.2.3", [], "1.2.3"),
+        )
+        for body, expected_lines, expected_footer in cases:
+            with self.subTest(body=body):
+                self.assertEqual(expected_lines, releasing_lines("ci: a", body))
+                self.assertEqual(expected_footer, release_as_footer(body))
 
     def test_hyphenated_breaking_marker_counts_inside_prose(self):
         """Only the hyphenated breaking marker also releases within a text line."""
@@ -223,6 +243,7 @@ class CliTests(GitFixture):
             "Release-As #1.2.3",
             "Release-As: 1.2.3 please",
             "Release-As: 1.2.3\n\nCloses #5",
+            " Release-As: 1.2.3",
             "Release-As: 9.9.9\nBEGIN_COMMIT_OVERRIDE\nci: safe\n\nRelease-As: 1.2.3\nEND_COMMIT_OVERRIDE",
         ):
             with self.subTest(body=body):
@@ -231,7 +252,6 @@ class CliTests(GitFixture):
         for body in (
             "This is Release-As: 1.2.3",
             "- Release-As: 1.2.3",
-            " Release-As: 1.2.3",
             "Release-As: soon",
             "Release-As: 1.2.3::error title=Injected::bad",
         ):

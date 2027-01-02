@@ -28,6 +28,7 @@ PRODUCT_PATHS = (
     "LICENSE",
 )
 VISIBLE_TYPES = frozenset({"feat", "feature", "fix", "perf", "revert"})
+LEADING_SPACE = re.compile(r"^[\s\ufeff]+")
 HEADER = re.compile(r"^(?P<type>[a-z][a-z0-9_-]*)(?:\([^()\r\n]+\))?(?P<breaking>!)?:[ \t]*\S.*$", re.IGNORECASE)
 BREAKING_SPACE = re.compile(r"^BREAKING CHANGE:")
 BREAKING_HYPHEN = re.compile(r"BREAKING-CHANGE:")
@@ -51,7 +52,11 @@ def judged_message(title, text):
 
 
 def releasing_lines(title, text):
-    """Return title and text lines that release-please treats as release triggers."""
+    """Return title and text lines that release-please treats as release triggers.
+
+    Leading white space is skipped: release-please also reads an indented line
+    below a footer as a commit of its own.
+    """
     parts = f"{title}\n\n{text}".split("BEGIN_NESTED_COMMIT")
     main = parts[0]
     nested_messages = []
@@ -62,10 +67,11 @@ def releasing_lines(title, text):
     found = []
     for message in (main, *nested_messages):
         for number, line in enumerate(message.splitlines()):
-            header = HEADER.fullmatch(line)
+            stripped = LEADING_SPACE.sub("", line)
+            header = HEADER.fullmatch(stripped)
             releases = header and (header["type"].lower() in VISIBLE_TYPES or header["breaking"])
-            if releases or (number > 0 and (BREAKING_SPACE.match(line) or BREAKING_HYPHEN.search(line))):
-                found.append(line)
+            if releases or (number > 0 and (BREAKING_SPACE.match(stripped) or BREAKING_HYPHEN.search(stripped))):
+                found.append(stripped)
     return found
 
 
@@ -77,7 +83,7 @@ def release_as_footer(text):
     missed release is not.
     """
     for line in text.splitlines():
-        match = RELEASE_AS.match(line)
+        match = RELEASE_AS.match(LEADING_SPACE.sub("", line))
         if match:
             return match["version"]
     return None
