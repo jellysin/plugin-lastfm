@@ -15,4 +15,4 @@ jobs:
       issues: write
       pull-requests: write
       actions: write
-    uses: jellysin/release-helper/.github/workflows/release-please.yml@fdc3bacd4a87749466c1af6d25a08fdefb4c500f # v1.7.2
+    uses: jellysin/release-helper/.github/workflows/release-please.yml@296f4f8fd5d0cc80dd0e57ef089d6e7797d2a48c # v1.7.3
