@@ -19,8 +19,15 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  secret-scan:
+    name: Secret scan
+    permissions:
+      contents: read
+    uses: plurano/horistes/.github/workflows/secret-scan.yml@b32d8de2a71ed488d9da33795a71d48dfde69747 # v0.2.0
   checks:
     name: CI
+    needs: secret-scan
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
@@ -34,6 +41,11 @@ jobs:
       issues: read
       pull-requests: read
     steps:
+      # "CI" also fails when the shared scan did not succeed, so a run that skipped the scan never passes.
+      - name: Require the shared secret scan
+        env:
+          RESULT: ${{ needs.secret-scan.result }}
+        run: 'test "$RESULT" = success || { echo "::error::Secret scan result: $RESULT"; exit 1; }'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -107,22 +119,14 @@ jobs:
           dotnet run --project benchmarks/JellySin.Plugin.Lastfm.Benchmarks -c Release --no-build > build/playback-benchmark.json
       - uses: jellysin/release-helper/actions/check@fdc3bacd4a87749466c1af6d25a08fdefb4c500f # v1.7.2
       - uses: jellysin/release-helper/actions/milestone@fdc3bacd4a87749466c1af6d25a08fdefb4c500f # v1.7.2
-      - name: Validate workflows and scan tracked history for secrets
+      - name: Validate workflows
         env:
           ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
         run: |
           curl --fail --silent --show-error --location --proto '=https' --max-time 60 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz --output "$RUNNER_TEMP/actionlint.tar.gz"
           echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color
-          curl --fail --silent --show-error --location --proto '=https' --max-time 60 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz --output "$RUNNER_TEMP/gitleaks.tar.gz"
-          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
-          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
-          # Every fetched ref is scanned. Exceptions are single fingerprints in .gitleaksignore with an
-          # expiry; the self-test plants keys and an expired exception before the result is trusted.
-          python tools/secret_scan.py --gitleaks "$RUNNER_TEMP/gitleaks" --self-test
-          python tools/secret_scan.py --gitleaks "$RUNNER_TEMP/gitleaks"
       # tools/smoke.py names the server images. The floor is the release in plugin.json targetAbi (12.4; 12.0 to 12.3 are unsupported).
       - name: Exercise load, account isolation and restart on the oldest supported Jellyfin
         run: python tools/smoke.py --plugin src/JellySin.Plugin.Lastfm/bin/Release/net10.0/JellySin.Plugin.Lastfm.dll --server floor
