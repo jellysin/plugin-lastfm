@@ -7,7 +7,7 @@
 # Last.fm plugin. They are in the kept branch feature/jellyfin12 and are published
 # unchanged in MediaBrowser/Last.fm and jesseward/jellyfin-plugin-lastfm.
 
-# expires 2027-05-02: upstream public plugin key, 2018 commit in MediaBrowser/Last.fm
+# expires 2026-12-31: upstream public plugin key, 2018 commit in MediaBrowser/Last.fm
 cb1c949f6d8a21f2511cd4635c8dba9d9eaf222f:Lastfm/Resources/Strings.cs:generic-api-key:24
 # expires 2027-05-02: upstream public plugin key, 2018 commit in MediaBrowser/Last.fm
 14705953f3cbd1a09ccf845927c82d6cbd35fa08:Lastfm/Providers/LastfmArtistProvider.cs:generic-api-key:27
