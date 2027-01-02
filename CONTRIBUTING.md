@@ -173,6 +173,22 @@ creates on the merged release commit. A merged release PR keeps the
 `autorelease: pending` label until a workflow moves it once that tag exists, and
 release-please opens no new release PR before then. Ordinary pushes and PR merges
 never publish a release. `tests/python/test_release_please_config.py` holds the limits.
+
+Release-please reads the Conventional Commit type, not its scope, so `fix(ci):`
+still cuts a patch release. Use `ci:`, `build:`, `test:`, `docs:` or `chore:` when
+no packaged plugin file changes. CI runs `tools/release_class.py` to refuse a
+release-triggering pull request without a changed path in its `PRODUCT_PATHS`
+list: `src/JellySin.Plugin.Lastfm/`, `web/`, `plugin.json`,
+`runtime-dependencies.json`, `Directory.Build.props`, `tsconfig.json`,
+`tools/bundle-catalogs.mjs` or `LICENSE`. Toolchain pins and lock files at the
+root are not on it, so updating a build tool alone cuts no release. The check
+also runs when the pull request title or text is edited. A non-empty
+`BEGIN_COMMIT_OVERRIDE` block replaces the title and text for this check. A
+`Release-As` footer passes with a warning only when the title and description
+hold no releasing line. With one, the check refuses the pull request because it
+would add a changelog entry for something that did not ship. Use `chore:` for
+the title then. Nested commit blocks are judged too.
+
 The first release was `0.1.0`, and the feature list in #96 targets `0.2.0`. With
 `bump-minor-pre-major`, features and breaking changes both raise the minor version
 below 1.0, so a release PR targets `1.0.0` only through an explicit `Release-As` footer.
