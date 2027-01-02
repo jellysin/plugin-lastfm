@@ -21,7 +21,7 @@ export async function installServer(page, { prefix = '', administrator = false, 
       { Id: '11111111-2222-3333-4444-555555555552', Name: 'Concerts', IsAdminAllowed: true },
       { Id: '11111111-2222-3333-4444-555555555553', Name: 'Podcasts', IsAdminAllowed: false },
     ],
-    excludedLibraries: [], librariesFail: false,
+    excludedLibraries: [], libraryMode: null, librariesFail: false,
     devices: [
       { Id: 'dev-1', Name: 'Living Room TV', CustomName: null, AppName: 'Android TV', DateLastActivity: '2026-10-15T12:00:00Z' },
       { Id: 'dev-2', Name: 'Phone', CustomName: 'My Phone', AppName: 'Mobile', DateLastActivity: '2026-10-16T12:00:00Z' },
@@ -156,13 +156,13 @@ function scrobbleLogResponse(endpoint, method, body, url, state) {
   return { status: 404, body: 'No fixture response' };
 }
 
-/** Answers the library exclusions in the server's shape; `librariesFail` makes them fail with a 503. */
+/** Answers the library exclusions in the server's shape; `libraryMode` overrides the derived mode and `librariesFail` makes them fail with a 503. */
 function librariesResponse(method, body, state) {
   if (method !== 'GET' && method !== 'PUT') return { status: 404, body: 'No fixture response' };
   if (state.librariesFail) return { status: 503, body: 'Could not load libraries' };
   if (method === 'PUT') state.excludedLibraries = body?.excludedLibraries ?? [];
   return json({
-    Mode: state.libraries.some(lib => !lib.IsAdminAllowed) ? 'BlockList' : 'All',
+    Mode: state.libraryMode ?? (state.libraries.some(lib => !lib.IsAdminAllowed) ? 'BlockList' : 'All'),
     Libraries: state.libraries.map(lib => {
       const isAdminAllowed = Boolean(lib.IsAdminAllowed);
       const isUserExcluded = state.excludedLibraries.includes(lib.Id);
