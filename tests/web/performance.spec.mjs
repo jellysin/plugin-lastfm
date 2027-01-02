@@ -71,3 +71,71 @@ for (const width of [320, 1280]) {
     expect(metrics.worstInteractionMilliseconds).toBeLessThan(200);
   });
 }
+
+/** Waits until the browser has painted, so the shift measurement sees the page as it is now. */
+function paintedFrame(page) {
+  return page.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))));
+}
+
+const heldSettingsPaths = ['Me/Libraries', 'Me/Devices', 'Me/MediaTypes', 'Me/ScrobbleLog/Settings'];
+const twelveDevices = Array.from({ length: 12 }, (_, index) => ({
+  Id: `dev-${index + 1}`, Name: `Device ${index + 1}`, CustomName: null, AppName: 'Jellyfin Web', DateLastActivity: '2026-10-16T12:00:00Z',
+}));
+const expectedSettingsTexts = {
+  en: {
+    libraries: { loaded: 'The server allows scrobbling only from selected libraries. You may exclude additional libraries.', failed: 'Could not load library settings.' },
+    devices: 'Could not load devices.',
+    mediaTypes: 'Could not load media type settings.',
+    scrobbleLog: { loaded: '5 entries logged.', failed: 'Could not load scrobble log settings.' },
+  },
+  de: {
+    libraries: { loaded: 'Der Server erlaubt das Scrobbeln nur für ausgewählte Bibliotheken. Weitere Bibliotheken können ausgeschlossen werden.', failed: 'Bibliothekseinstellungen konnten nicht geladen werden.' },
+    devices: 'Geräte konnten nicht geladen werden.',
+    mediaTypes: 'Medientypeinstellungen konnten nicht geladen werden.',
+    scrobbleLog: { loaded: '5 Einträge protokolliert.', failed: 'Scrobble-Protokolleinstellungen konnten nicht geladen werden.' },
+  },
+};
+
+for (const locale of ['en', 'de']) {
+  test.describe(`locale ${locale}`, () => {
+    test.use({ locale });
+    // 641 px is the first width past the phone layout, where the reserved heights change.
+    for (const width of [320, 641, 1280]) {
+      for (const outcome of ['loaded', 'failed']) {
+        test(`late connection settings do not shift #overview at ${width}px when ${outcome}`, async ({ page }) => {
+          await page.setViewportSize({ width, height: 900 });
+          await page.addInitScript(observePerformance);
+          let release;
+          const until = new Promise(resolve => { release = resolve; });
+          const initial = outcome === 'loaded'
+            ? { libraryMode: 'AllowList', devices: twelveDevices, scrobbleLogCount: 5 }
+            : { librariesFail: true, deviceFail: true, mediaTypesFail: true, scrobbleLogFail: true };
+          await installServer(page, { prefix: '/jellyfin', hold: { paths: heldSettingsPaths, until }, initial });
+          await passwordLogin(page);
+          const readOverviewOffset = () => page.evaluate(() => {
+            const overview = globalThis.document.getElementById('overview');
+            return overview.getBoundingClientRect().top + globalThis.scrollY;
+          });
+          await paintedFrame(page);
+          const before = await readOverviewOffset();
+          release();
+          if (outcome === 'loaded') {
+            await expect(page.locator('#library-exclusions-list label')).toHaveCount(3);
+            await expect(page.locator('#device-exclusions-list label')).toHaveCount(12);
+            await expect(page.locator('#media-type-exclusions-list label')).toHaveCount(3);
+          } else {
+            await expect(page.locator('#device-exclusions-summary')).toHaveText(expectedSettingsTexts[locale].devices);
+            await expect(page.locator('#media-type-exclusions-summary')).toHaveText(expectedSettingsTexts[locale].mediaTypes);
+          }
+          await expect(page.locator('#library-exclusions-summary')).toHaveText(expectedSettingsTexts[locale].libraries[outcome]);
+          await expect(page.locator('#scrobble-log-count')).toHaveText(expectedSettingsTexts[locale].scrobbleLog[outcome]);
+          await paintedFrame(page);
+          const after = await readOverviewOffset();
+          expect(after).toBe(before);
+          const metrics = await page.evaluate(() => globalThis.jellysinLabMetrics);
+          expect(metrics.cls).toBeLessThan(0.1);
+        });
+      }
+    }
+  });
+}

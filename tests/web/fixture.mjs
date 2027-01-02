@@ -12,9 +12,16 @@ const empty = () => ({ status: 204 });
 const forward = address => ({ status: 200, contentType: 'text/html', body: `<!doctype html><meta http-equiv="refresh" content="0;url=${address.replaceAll('&', '&amp;').replaceAll('"', '%22')}">` });
 const webRoot = new URL('../../src/JellySin.Plugin.Lastfm/Web/', import.meta.url);
 
-export async function installServer(page, { prefix = '', administrator = false, latencyMs = 0, embedded = true, parentToken = token, parentServerId = 'fixture-server', connected = true, initial = {} } = {}) {
+/** Serves the page and a fake Jellyfin API. `hold` delays the named API paths until its `until` promise resolves; `initial` sets state the first load must see. */
+export async function installServer(page, { prefix = '', administrator = false, latencyMs = 0, embedded = true, parentToken = token, parentServerId = 'fixture-server', connected = true, hold = null, initial = {} } = {}) {
   const state = { requests: [], lastfm: [], approvalPending: false, lastfmAnswer: 'token', prefix, administrator, connected, favourites: false, favouritesRunning: false, removed: false, recipes: [], imported: false, preview: false, disconnected: false,
     historyTracks: [track], delivery: { Pending: 3, Blocked: 1, LegacyPluginDetected: false, DroppedSnapshots: 0, FailedWrites: 0, Rejected: 0, PendingPersistence: 0 },
+    libraries: [
+      { Id: '11111111-2222-3333-4444-555555555551', Name: 'Music', IsAdminAllowed: true },
+      { Id: '11111111-2222-3333-4444-555555555552', Name: 'Concerts', IsAdminAllowed: true },
+      { Id: '11111111-2222-3333-4444-555555555553', Name: 'Podcasts', IsAdminAllowed: false },
+    ],
+    excludedLibraries: [], libraryMode: null, librariesFail: false,
     devices: [
       { Id: 'dev-1', Name: 'Living Room TV', CustomName: null, AppName: 'Android TV', DateLastActivity: '2026-10-15T12:00:00Z' },
       { Id: 'dev-2', Name: 'Phone', CustomName: 'My Phone', AppName: 'Mobile', DateLastActivity: '2026-10-16T12:00:00Z' },
@@ -22,7 +29,7 @@ export async function installServer(page, { prefix = '', administrator = false, 
     excludedDevices: [], deviceFail: false,
     adminMediaTypes: { ScrobbleMusic: true, ScrobbleAudiobooks: false, ScrobbleMusicVideos: true },
     excludedMediaTypes: [], mediaTypesFail: false,
-    scrobbleLogEnabled: false, scrobbleLogCount: 0 };
+    scrobbleLogEnabled: false, scrobbleLogCount: 0, scrobbleLogFail: false };
   // Values the first page load must already see: the embedded page signs in and loads the account before goto returns.
   Object.assign(state, typeof initial === 'function' ? initial(state) : initial);
   if (embedded) {
@@ -52,11 +59,18 @@ export async function installServer(page, { prefix = '', administrator = false, 
       if (!/^[a-z0-9-]+\.(js|css)$/.test(name)) return route.abort();
       return route.fulfill({ contentType: name.endsWith('.js') ? 'text/javascript' : 'text/css', body: await readFile(new URL(name, webRoot), 'utf8') });
     }
+    if (isHeld(path, hold)) await hold.until;
     const response = respond(path, request.method(), request.postDataJSON(), url, state);
     return route.fulfill(response);
   });
   await page.goto(`http://127.0.0.1:4177${prefix}/JellySin/Lastfm/`);
   return state;
+}
+
+/** Tells whether an API request waits for the test to release it. Bootstrap never waits, so the page can always start. */
+function isHeld(path, hold) {
+  if (!hold?.paths?.length || !path.startsWith('/JellySin/Lastfm/') || path === '/JellySin/Lastfm/Bootstrap') return false;
+  return hold.paths.includes(path.slice('/JellySin/Lastfm/'.length));
 }
 
 /** Last.fm sends the browser back to the address it was given, with a token appended. */
@@ -95,6 +109,7 @@ const applicationMissing = { status: 503, contentType: 'application/problem+json
 
 const connection = state => ({ Connected: state.connected, Username: state.connected ? 'Listener' : null, NeedsReconnect: Boolean(state.needsReconnect), ScrobblingEnabled: true, ApprovalPending: state.approvalPending });
 
+/** Picks the fixture answer for one API request; unknown endpoints get a 404. */
 function respond(path, method, body, url, state) {
   if (path === '/JellySin/Lastfm/Bootstrap') return json({ BasePath: state.prefix, ServerId: 'fixture-server', Version: '1.0.0' });
   if (path === '/Users/AuthenticateByName') return json({ AccessToken: token, ServerId: 'fixture-server', User: { Name: 'listener' } });
@@ -115,14 +130,17 @@ function respond(path, method, body, url, state) {
   if (endpoint === 'Me/Discovery') return json({ Local: [{ Track: track, ItemId: item, Status: 'Matched' }], External: [{ ...track, Title: '<img src=x onerror=alert(1)>', Url: 'javascript:alert(1)' }], Artists: [{ Name: 'Portishead', Kind: 'artist', Url: 'https://www.last.fm/music/Portishead' }], Albums: [{ Name: 'Dummy', Artist: 'Portishead', Kind: 'album', Url: 'https://www.last.fm/music/Portishead/Dummy' }] });
   if (endpoint.startsWith('Me/Favourites')) return favourites(endpoint, method, body, state);
   if (endpoint.startsWith('Me/Playlists')) return playlists(endpoint, method, body, state);
+  if (endpoint === 'Me/Libraries') return librariesResponse(method, body, state);
   if (endpoint === 'Me/Devices') return devicesResponse(method, body, state);
   if (endpoint === 'Me/MediaTypes') return mediaTypesResponse(method, body, state);
   if (endpoint.startsWith('Me/ScrobbleLog')) return scrobbleLogResponse(endpoint, method, body, url, state);
   return { status: 404, body: 'No fixture response' };
 }
 
+/** Answers the scrobble log settings and entries; `scrobbleLogFail` makes the settings fail with a 503. */
 function scrobbleLogResponse(endpoint, method, body, url, state) {
   if (endpoint === 'Me/ScrobbleLog/Settings') {
+    if (state.scrobbleLogFail) return { status: 503, body: 'Could not load scrobble log settings' };
     if (method === 'PUT' || method === 'POST') {
       state.scrobbleLogEnabled = Boolean(body?.enabled);
       if (!state.scrobbleLogEnabled) state.scrobbleLogCount = 0;
@@ -136,6 +154,27 @@ function scrobbleLogResponse(endpoint, method, body, url, state) {
     return { status: 400, body: 'Invalid format' };
   }
   return { status: 404, body: 'No fixture response' };
+}
+
+/** Answers the library exclusions in the server's shape; `libraryMode` overrides the derived mode and `librariesFail` makes them fail with a 503. */
+function librariesResponse(method, body, state) {
+  if (method !== 'GET' && method !== 'PUT') return { status: 404, body: 'No fixture response' };
+  if (state.librariesFail) return { status: 503, body: 'Could not load libraries' };
+  if (method === 'PUT') state.excludedLibraries = body?.excludedLibraries ?? [];
+  return json({
+    Mode: state.libraryMode ?? (state.libraries.some(lib => !lib.IsAdminAllowed) ? 'BlockList' : 'All'),
+    Libraries: state.libraries.map(lib => {
+      const isAdminAllowed = Boolean(lib.IsAdminAllowed);
+      const isUserExcluded = state.excludedLibraries.includes(lib.Id);
+      return {
+        Id: lib.Id,
+        Name: lib.Name,
+        IsAdminAllowed: isAdminAllowed,
+        IsUserExcluded: isUserExcluded,
+        IsScrobbled: isAdminAllowed && !isUserExcluded,
+      };
+    }),
+  });
 }
 
 function devicesResponse(method, body, state) {
