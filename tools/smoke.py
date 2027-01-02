@@ -19,6 +19,7 @@ import re
 import secrets
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -28,6 +29,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import wave
+from collections.abc import Callable
 
 
 PLUGIN_ID = "2034650d-a290-4a16-b195-89fb44cfb932"
@@ -51,6 +53,15 @@ class SmokeFailure(RuntimeError):
     """An assertion failure containing no server response or credentials."""
 
 
+def best_effort(step: Callable[[], object], label: str) -> None:
+    """Run an evidence step whose failure must never replace the failure being reported."""
+    try:
+        step()
+    except Exception as error:
+        with contextlib.suppress(Exception):
+            print(f"{label} failed: {type(error).__name__}", file=sys.stderr, flush=True)
+
+
 def require(condition: Any, description: str) -> None:
     if not condition:
         raise SmokeFailure(description)
@@ -72,6 +83,27 @@ def docker(*arguments: str, timeout: int = 90) -> str:
 def lower_keys(value: Any) -> Any:
     """The JSON value with every object key in lower case, at any depth; the JSON decoder walks the nesting."""
     return json.loads(json.dumps(value), object_hook=lambda entries: {key.lower(): item for key, item in entries.items()})
+
+
+def _receive_response(
+    request: urllib.request.Request, method: str, display_path: str,
+    expected: int | tuple[int, ...], raw: bool, timeout: float,
+) -> Any:
+    """Send the validated request and read, check and decode its bounded response."""
+    try:
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected, python_urlopen_rule-urllib-urlopen
+        response = urllib.request.urlopen(request, timeout=timeout)  # nosec B310  # noqa: S310 - caller checks scheme
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        payload = response.read(MAX_RESPONSE + 1)
+        status, incoming = response.status, dict(response.headers)
+    require(len(payload) <= MAX_RESPONSE, "HTTP response exceeded the smoke-test bound.")
+    allowed = (expected,) if isinstance(expected, int) else expected
+    require(status in allowed, f"{method} {display_path} returned HTTP {status}; expected {allowed}.")
+    if raw:
+        return payload, {key.lower(): value for key, value in incoming.items()}, status
+    return lower_keys(json.loads(payload)) if payload else None
 
 
 class Client:
@@ -104,23 +136,12 @@ class Client:
             url, data=data, headers=outgoing, method=method
         )
         try:
-            # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected, python_urlopen_rule-urllib-urlopen
-            response = urllib.request.urlopen(  # nosec B310  # noqa: S310 - URL scheme checked above
-                request, timeout=timeout
-            )
-        except urllib.error.HTTPError as error:
-            response = error
-        except (OSError, http.client.HTTPException) as error:
+            return _receive_response(request, method, display_path, expected, raw, timeout)
+        except SmokeFailure:
+            raise
+        except Exception as error:
+            # Library exceptions can include the authenticated URL or response payload.
             raise SmokeFailure(f"{method} {display_path} failed with {type(error).__name__}.") from None
-        with response:
-            payload = response.read(MAX_RESPONSE + 1)
-            status, incoming = response.status, dict(response.headers)
-        require(len(payload) <= MAX_RESPONSE, "HTTP response exceeded the smoke-test bound.")
-        allowed = (expected,) if isinstance(expected, int) else expected
-        require(status in allowed, f"{method} {display_path} returned HTTP {status}; expected {allowed}.")
-        if raw:
-            return payload, {key.lower(): value for key, value in incoming.items()}, status
-        return lower_keys(json.loads(payload)) if payload else None
 
     def authenticate(self, username: str, password: str) -> dict[str, Any]:
         result = self.request("/Users/AuthenticateByName", "POST", {"Username": username, "Pw": password})
@@ -128,16 +149,26 @@ class Client:
         return result["user"]
 
 
+def retry_failure(message: str, last: Exception | None) -> SmokeFailure:
+    """Describe an exhausted retry without exposing raw transport error details."""
+    if last is None:
+        return SmokeFailure(f"{message}.")
+    detail = str(last) if isinstance(last, SmokeFailure) else type(last).__name__
+    return SmokeFailure(f"{message}; last failure: {detail}")
+
+
 def wait_ready(client: Client) -> None:
     deadline = time.monotonic() + 180
+    last = None
     while time.monotonic() < deadline:
         try:
             client.request("/System/Info/Public")
             client.request("/Startup/Configuration", expected=(200, 401, 403), raw=True)
             return
-        except (SmokeFailure, urllib.error.URLError, TimeoutError, ConnectionError):
+        except (SmokeFailure, urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            last = error
             time.sleep(0.5)
-    raise SmokeFailure("Jellyfin did not become ready within 180 seconds.")
+    raise retry_failure("Jellyfin did not become ready within 180 seconds", last) from None
 
 
 def fixture_music(directory: Path, title: str, artist: str = "JellySin Fixture Artist", album: str = "Smoke Album", name: str | None = None,

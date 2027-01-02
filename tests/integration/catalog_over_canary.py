@@ -47,9 +47,10 @@ from smoke import (
     fixture_music,
     remove_container,
     require,
+    retry_failure,
     setup_server,
 )
-from state_carryover import approve, love, require_connected, signed_in
+from state_carryover import approve, love, require_connected, signed_in, wait_settled
 
 DESCRIPTOR = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
 # The folder a canary is copied into; the same name the other checks mount the plugin under.
@@ -194,12 +195,14 @@ def restart(host: DockerHost, password: str) -> Client:
     """Restarts the server and signs the administrator in again once it answers."""
     docker("restart", host.name, timeout=120)
     host.refresh_origin()
+    last = None
     for _ in range(RESTART_SECONDS):
         try:
             return signed_in(host, password, "SmokeAdmin")
-        except SmokeFailure:
+        except SmokeFailure as error:
+            last = error
             time.sleep(1)
-    raise SmokeFailure("The server did not come back after the restart.")
+    raise retry_failure("The server did not come back after the restart", last) from None
 
 
 def judge_listing(after: dict[str, Any]) -> None:
@@ -230,7 +233,9 @@ def run(host: DockerHost, stand_in: StandInContainer, plant: str | None, report:
     report["installed"] = snapshot(host, admin)
     if plant == "keys":
         docker("exec", host.name, "sh", "-c", "find /config -type d -path '*/jellysin-lastfm/keys' -exec rm -r {} +")
-    report["after-restart"] = snapshot(host, restart(host, password))
+    admin = restart(host, password)
+    report["after-restart"] = snapshot(host, admin)
+    wait_settled(admin, tracks=LIBRARY_TRACKS)
     judge(report, stand_in, host, password)
     report["passed"] = True
 

@@ -61,6 +61,10 @@ FAVOURITES = {"before": "Carryover Before", "upgrade": "Carryover Upgrade", "res
 COOKIE = "JellySinLastfmAttempt"
 # The favourites and the seed track every server writes into the Public library.
 LIBRARY_TRACKS = len(FAVOURITES) + 1
+SETTLE_SECONDS = 120
+SETTLE_POLL_SECONDS = 0.5
+SETTLE_POLLS = int(SETTLE_SECONDS / SETTLE_POLL_SECONDS)
+REQUEST_TIMEOUT_SECONDS = 20  # Matches the default in Client.request.
 
 PREVIOUS_RELEASE_VERSION = "0.5.0"
 PREVIOUS_RELEASE_URL = (
@@ -187,16 +191,55 @@ def love(listener: Client, stand_in: StandInContainer, title: str, first: bool, 
                            f"{stand_in.lines('calls.log')[-5:]}; audio items: {listed}.") from error
 
 
-def audio_items(client: Client) -> list[dict[str, Any]]:
+def audio_items(client: Client, timeout: float = REQUEST_TIMEOUT_SECONDS) -> list[dict[str, Any]]:
     """The audio items the server lists, with their names and artists."""
-    return client.request("/Items?recursive=true&includeItemTypes=Audio&limit=50")["items"]
+    return client.request("/Items?recursive=true&includeItemTypes=Audio&limit=50", timeout=timeout)["items"]
 
 
-def scan_task(admin: Client) -> dict[str, Any]:
+def scan_task(admin: Client, timeout: float = REQUEST_TIMEOUT_SECONDS) -> dict[str, Any]:
     """The server's single library scan task."""
-    tasks = [task for task in admin.request("/ScheduledTasks") if task["key"] == "RefreshLibrary"]
+    tasks = [task for task in admin.request("/ScheduledTasks", timeout=timeout) if task["key"] == "RefreshLibrary"]
     require(len(tasks) == 1, "The server lists no single library scan task.")
     return tasks[0]
+
+
+def settle_request_timeout(deadline: float) -> float:
+    return min(REQUEST_TIMEOUT_SECONDS, deadline - time.monotonic())
+
+
+def start_scan(admin: Client, deadline: float) -> dict[str, Any] | None:
+    """Returns the scan task before requesting a refresh, or None if the budget runs out."""
+    remaining = settle_request_timeout(deadline)
+    if remaining <= 0:
+        return None
+    previous = scan_task(admin, timeout=remaining)
+    remaining = settle_request_timeout(deadline)
+    if remaining <= 0:
+        return None
+    admin.request("/Library/Refresh", "POST", expected=204, timeout=remaining)
+    return previous
+
+
+def poll_settle(
+    admin: Client, before: str | None, tracks: int, deadline: float,
+) -> tuple[list[dict[str, Any]] | None, bool] | None:
+    """Returns observed items and whether they match, or None when the budget expires before a request."""
+    remaining = settle_request_timeout(deadline)
+    if remaining <= 0:
+        return None
+    task = scan_task(admin, timeout=remaining)
+    result = task.get("lastexecutionresult") or {}
+    # Refresh can cancel a running scan and queue another, so wait for a new completed scan.
+    completed = task["state"] == "Idle" and result.get("endtimeutc") != before and result.get("status") == "Completed"
+    if not completed:
+        return None, False
+    remaining = settle_request_timeout(deadline)
+    if remaining <= 0:
+        return None
+    items = audio_items(admin, timeout=remaining)
+    names = [item["name"] for item in items]
+    settled = len(items) == tracks and len(set(names)) == tracks and all(item.get("artists") for item in items)
+    return items, settled
 
 
 def wait_settled(admin: Client, tracks: int = LIBRARY_TRACKS) -> None:
@@ -205,21 +248,34 @@ def wait_settled(admin: Client, tracks: int = LIBRARY_TRACKS) -> None:
     Every server start writes fresh fixture files under the same path, so the server rescans them at a moment of its own
     choosing; until a scan has finished, a title can briefly name two items, which the plugin's matcher leaves unresolved.
     """
-    before = (scan_task(admin).get("lastexecutionresult") or {}).get("endtimeutc")
-    admin.request("/Library/Refresh", "POST", expected=204)
+    deadline = time.monotonic() + SETTLE_SECONDS
     items: list[dict[str, Any]] = []
-    for _ in range(240):
-        task = scan_task(admin)
-        result = task.get("lastexecutionresult") or {}
-        # A request during a running scan cancels it and queues a new one; only a completed scan settles the library.
-        if task["state"] == "Idle" and result.get("endtimeutc") != before and result.get("status") == "Completed":
-            items = audio_items(admin)
-            names = [item["name"] for item in items]
-            if len(items) == tracks and len(set(names)) == tracks and all(item.get("artists") for item in items):
+    cause = None
+    try:
+        previous = start_scan(admin, deadline)
+        before = ((previous or {}).get("lastexecutionresult") or {}).get("endtimeutc")
+        for _ in range(SETTLE_POLLS if previous is not None else 0):
+            observation = poll_settle(admin, before, tracks, deadline)
+            if observation is None:
+                break
+            observed, settled = observation
+            if settled:
                 return
-        time.sleep(0.5)
-    raise SmokeFailure(f"The library did not settle on {tracks} distinct tracks with artists within 120 seconds: "
-                       f"{[(item['name'], item.get('artists')) for item in items]}.")
+            if observed is not None:
+                items = observed
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(SETTLE_POLL_SECONDS, remaining))
+    except SmokeFailure as error:
+        if time.monotonic() < deadline:
+            raise
+        cause = error
+
+    message = (f"The library did not settle on {tracks} distinct tracks with artists within {SETTLE_SECONDS} seconds: "
+               f"{[(item['name'], item.get('artists')) for item in items]}")
+    detail = f"; last request failure: {cause}" if cause is not None else "."
+    raise SmokeFailure(message + detail) from cause
 
 
 def plugin_version(client: Client) -> str:
@@ -373,6 +429,11 @@ def restore(servers: Servers, source: DockerHost, image: str, password: str, kee
     servers.stop(host)
 
 
+def record_step(report: dict[str, Any] | None, step: str) -> None:
+    if report is not None:
+        report.setdefault("steps", []).append(step)
+
+
 def run(
     plugin: Path,
     floor: str,
@@ -403,22 +464,19 @@ def run(
         try:
             servers.stand_in.start()
             connected = connect_on_floor(servers, floor, password, plugin=floor_plugin)
-            if report is not None:
-                report.setdefault("steps", []).append("connect")
+            record_step(report, "connect")
             upgraded = upgrade(servers, connected, newest, password, plugin=plugin)
+            record_step(report, "upgrade")
             if report is not None:
-                report.setdefault("steps", []).append("upgrade")
                 report["versions"] = {
                     "server": {"floor": connected.version, "upgraded": upgraded.version},
                     "plugin": {"floor": connected.plugin_version, "upgraded": upgraded.plugin_version},
                 }
             servers.stop(upgraded)
             restore(servers, upgraded, newest, password, keep_keys=True, plant=plant)
-            if report is not None:
-                report.setdefault("steps", []).append("restore")
+            record_step(report, "restore")
             restore(servers, upgraded, newest, password, keep_keys=False)
-            if report is not None:
-                report.setdefault("steps", []).append("keyless")
+            record_step(report, "keyless")
             require(servers.stand_in.session not in "".join(servers.stand_in.lines("calls.log")),
                     "The stand-in record holds the session key.")
         except BaseException:
