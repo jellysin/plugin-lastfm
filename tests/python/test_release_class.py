@@ -15,6 +15,48 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class LineTests(unittest.TestCase):
+    def test_release_please_header_title_forms_in_both_directions(self):
+        """Accept release-please's type, scope, mark and separator grammar."""
+        cases = (
+            ("1!: d", True),
+            ("ci/x!: d", True),
+            ("ci.x!: d", True),
+            ("\u00e9!: d", True),
+            ("fix:", True),
+            ("fix:\u00a0b", True),
+            ("fix #12 in ci", True),
+            ("ci(a)BREAKING CHANGE: g", True),
+            ("fix(a \u2028): b", True),
+            ("ci #12 in fix", False),
+            ("fix(): u", False),
+            ("fix(ci (actions)): u", False),
+            ("chore()!: d", False),
+            ("fix :b", False),
+            ("fix (ci): b", False),
+            ("ci ok!: d", False),
+        )
+        for title, releases in cases:
+            with self.subTest(title=title):
+                self.assertEqual([title] if releases else [], releasing_lines(title, ""))
+
+    def test_release_please_description_forms_in_both_directions(self):
+        """Reparse hash footers while leaving ordinary references and URLs safe."""
+        cases = (
+            ("Closes #1ci!: b", True),
+            ("> #1ci!: b", True),
+            ("f #ix: b", True),
+            ("BREAKING CHANGE #1", True),
+            ("\u2028f #\tix: b", True),
+            ("Fixes #12", False),
+            ("fix #12", False),
+            ("Closes #12 fix: b", False),
+            ("Closes: fix: b", False),
+            ("see https://example.invalid/a!b", False),
+        )
+        for body, releases in cases:
+            with self.subTest(body=body):
+                self.assertEqual([body.lstrip()] if releases else [], releasing_lines("ci: a", body))
+
     def test_visible_types_release_without_regard_to_scope_or_case(self):
         """feat, fix, perf and revert release with any scope, case or spacing."""
         for title in ("feat: add view", "FIX(ci): update check", "perf(web): speed up", "Revert: restore plugin", "fix:no space"):
@@ -58,6 +100,7 @@ class LineTests(unittest.TestCase):
             ("Refs: x\n\ufefffix: b", ["fix: b"], None),
             ("Refs: x\n    BREAKING CHANGE: gone", ["BREAKING CHANGE: gone"], None),
             ("Refs: x\n    Release-As: 1.2.3", [], "1.2.3"),
+            ("Release-As: 1.2.3END_NESTED_COMMIT", [], "1.2.3"),
         )
         for body, expected_lines, expected_footer in cases:
             with self.subTest(body=body):
@@ -344,15 +387,16 @@ class WiringTests(unittest.TestCase):
         self.assertNotIn("${{ github.event.pull_request.body", workflow)
 
     def test_text_workflow_reads_live_request_before_both_checks(self):
-        """A late edit run judges API text instead of a stale event payload."""
+        """Live text replaces only title and body, retaining event commit SHAs."""
         workflow = (ROOT / ".github/workflows/pr-text.yml").read_text(encoding="utf-8")
         read_step = workflow.split("      - name: Read current pull request text\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("GH_TOKEN: ${{ github.token }}", read_step)
         self.assertIn("NUMBER: ${{ github.event.pull_request.number }}", read_step)
-        self.assertIn('gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq \'{pull_request: .}\' > "$RUNNER_TEMP/pull-request.json"', read_step)
+        self.assertIn('gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" > "$RUNNER_TEMP/live.json"', read_step)
+        self.assertIn('jq --slurpfile live "$RUNNER_TEMP/live.json" \'.pull_request.title = $live[0].title | .pull_request.body = $live[0].body\' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pull-request.json"', read_step)
         self.assertLess(workflow.index("      - name: Read current pull request text"), workflow.index("      - name: Refuse credit lines"))
         self.assertLess(workflow.index("      - name: Read current pull request text"), workflow.index("      - name: Refuse release triggers"))
-        self.assertNotIn("$GITHUB_EVENT_PATH", workflow)
+        self.assertNotIn("--jq '{pull_request: .}'", workflow)
 
 
 if __name__ == "__main__":

@@ -29,9 +29,11 @@ PRODUCT_PATHS = (
 )
 VISIBLE_TYPES = frozenset({"feat", "feature", "fix", "perf", "revert"})
 LEADING_SPACE = re.compile(r"^[\s\ufeff]+")
-HEADER = re.compile(r"^(?P<type>[a-z][a-z0-9_-]*)(?:\([^()\r\n]+\))?(?P<breaking>!)?:[ \t]*\S.*$", re.IGNORECASE)
-BREAKING_SPACE = re.compile(r"^BREAKING CHANGE:")
+HEADER = re.compile(r"^[\s\ufeff]*(?P<type>[^\ufeff\t\v\f \u00a0()!:\r\n]+)(?:\([^()\r\n]+\))?(?P<breaking>!|BREAKING CHANGE|BREAKING-CHANGE)?(?P<separator>:| #).*", re.DOTALL)
+BREAKING_SPACE = re.compile(r"^BREAKING(?: CHANGE|-CHANGE)(?::| #)")
 BREAKING_HYPHEN = re.compile(r"BREAKING-CHANGE:")
+LINE_BREAK = re.compile(r"[\r\n]")
+HASH_FOOTER = re.compile(r" #[\ufeff\t\v\f \u00a0]*")
 RELEASE_AS = re.compile(r"Release-As(?::[ \t]*| #)(?P<version>v?[0-9]+(?:\.[0-9]+){1,2}(?:[-+][0-9A-Za-z.+-]+)?)(?![^ \t])", re.IGNORECASE)
 FULL_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", re.IGNORECASE)
 
@@ -51,6 +53,18 @@ def judged_message(title, text):
     return first, rest
 
 
+def releasing_line(line, first):
+    """Reparse later hash footers because release-please removes their separator."""
+    header = HEADER.fullmatch(line)
+    if header and header["separator"] == " #" and not first:
+        header = HEADER.fullmatch(HASH_FOOTER.sub("", line, count=1))
+        if header and header["separator"] != ":":
+            header = None
+    if header and (header["type"].strip().lower() in VISIBLE_TYPES or header["breaking"]):
+        return True
+    return not first and bool(BREAKING_SPACE.match(LEADING_SPACE.sub("", line)) or BREAKING_HYPHEN.search(line))
+
+
 def releasing_lines(title, text):
     """Return title and text lines that release-please treats as release triggers.
 
@@ -66,12 +80,9 @@ def releasing_lines(title, text):
         main += "END_NESTED_COMMIT".join(rest)
     found = []
     for message in (main, *nested_messages):
-        for number, line in enumerate(message.splitlines()):
-            stripped = LEADING_SPACE.sub("", line)
-            header = HEADER.fullmatch(stripped)
-            releases = header and (header["type"].lower() in VISIBLE_TYPES or header["breaking"])
-            if releases or (number > 0 and (BREAKING_SPACE.match(stripped) or BREAKING_HYPHEN.search(stripped))):
-                found.append(stripped)
+        for number, line in enumerate(LINE_BREAK.split(message)):
+            if releasing_line(line, number == 0):
+                found.append(LEADING_SPACE.sub("", line))
     return found
 
 
@@ -82,7 +93,7 @@ def release_as_footer(text):
     message. Every one of them counts here: a warning too many is harmless, a
     missed release is not.
     """
-    for line in text.splitlines():
+    for line in re.split(r"BEGIN_NESTED_COMMIT|END_NESTED_COMMIT|[\r\n]", text):
         match = RELEASE_AS.match(LEADING_SPACE.sub("", line))
         if match:
             return match["version"]

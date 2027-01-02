@@ -26,7 +26,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '{pull_request: .}' > "$RUNNER_TEMP/pull-request.json"
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" > "$RUNNER_TEMP/live.json"
+          jq --slurpfile live "$RUNNER_TEMP/live.json" '.pull_request.title = $live[0].title | .pull_request.body = $live[0].body' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pull-request.json"
       - name: Refuse credit lines for a model or coding tool
         run: python tools/attribution.py --event "$RUNNER_TEMP/pull-request.json"
       - name: Refuse release triggers without plugin changes
