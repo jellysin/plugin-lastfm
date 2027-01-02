@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.2](https://github.com/jellysin/plugin-lastfm/compare/v0.6.1...v0.6.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **ci:** re-adopt praetor at engine pin 700c8f74 ([#387](https://github.com/jellysin/plugin-lastfm/issues/387)) ([b662012](https://github.com/jellysin/plugin-lastfm/commit/b662012f6ad39da6877624320b1df78a2ec94d1d))
+
 ## [0.6.1](https://github.com/jellysin/plugin-lastfm/compare/v0.6.0...v0.6.1) (2026-12-26)
 
 
